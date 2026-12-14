@@ -1,7 +1,7 @@
-# StyleMap - plantilla de despliegue en un servidor (Fase 10). NO se ha desplegado nada: es una referencia revisable.
+# StyleMap - despliegue en un servidor (Fase 10; preproductivo en Fase 11: VM Oracle Cloud ARM64, ver docs/despliegue-preproductivo.md).
 # Uso en el servidor (Docker + Compose), con StyleMapBackend y StyleMapFrontend clonados uno al lado del otro:
 #   cp .env.prod.example .env    # y completa los valores (nunca subas .env a Git)
-#   docker compose -f compose.prod.yaml up -d --build --wait
+#   ./deploy.sh                  # git pull de ambos repos, build, arranque y prueba de humo
 # Solo Caddy publica puertos (80/443) y obtiene el certificado HTTPS automaticamente para DOMAIN.
 name: stylemap-prod
 
@@ -47,6 +47,21 @@ services:
       MAIL_SMTP_AUTH: ${MAIL_SMTP_AUTH:-true}
       MAIL_STARTTLS: ${MAIL_STARTTLS:-true}
       NOTIFICATIONS_EMAIL_FROM: ${NOTIFICATIONS_EMAIL_FROM:?Define el remitente}
+      # Fase 11: URL publica (retorno desde el banco), Habeas Data, pagos y push.
+      PUBLIC_WEB_URL: https://${DOMAIN}
+      PRIVACY_POLICY_VERSION: ${PRIVACY_POLICY_VERSION:-2026-12-14}
+      PRIVACY_CONTROLLER_NAME: ${PRIVACY_CONTROLLER_NAME:-StyleMap}
+      PRIVACY_CONTROLLER_ID: ${PRIVACY_CONTROLLER_ID:-}
+      PRIVACY_CONTACT_EMAIL: ${PRIVACY_CONTACT_EMAIL:?Define el correo de contacto de privacidad}
+      PAYMENTS_PROVIDER: ${PAYMENTS_PROVIDER:-wompi}
+      PAYMENTS_PENDING_TTL: ${PAYMENTS_PENDING_TTL:-PT45M}
+      WOMPI_BASE_URL: ${WOMPI_BASE_URL:-https://sandbox.wompi.co/v1}
+      WOMPI_PUBLIC_KEY: ${WOMPI_PUBLIC_KEY:-}
+      WOMPI_PRIVATE_KEY: ${WOMPI_PRIVATE_KEY:-}
+      WOMPI_INTEGRITY_SECRET: ${WOMPI_INTEGRITY_SECRET:-}
+      WOMPI_EVENTS_SECRET: ${WOMPI_EVENTS_SECRET:-}
+      PUSH_PROVIDER: ${PUSH_PROVIDER:-expo}
+      EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
       LOG_FORMAT: ecs
     depends_on:
       postgres:
