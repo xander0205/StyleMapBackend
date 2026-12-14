@@ -3,6 +3,7 @@ package co.stylemap.identity.interfaces;
 import co.stylemap.identity.application.AuthService;
 import co.stylemap.identity.application.AuthService.Tokens;
 import co.stylemap.identity.application.LoginRateLimiter;
+import co.stylemap.identity.application.PrivacyConsentService.Consent;
 import co.stylemap.shared.config.SecurityProperties;
 import co.stylemap.shared.security.ClientIp;
 import co.stylemap.shared.web.ApiException;
@@ -55,7 +56,9 @@ public class AuthController {
 
     public record RegisterRequest(@NotBlank @Email @Size(max = 254) String email,
                                   @NotBlank @Size(min = 10, max = 128) String password,
-                                  @NotBlank @Size(max = 150) String fullName) {
+                                  @NotBlank @Size(max = 150) String fullName,
+                                  // Habeas Data: autorizacion expresa (en la web y la app la casilla no viene marcada).
+                                  Boolean acceptPrivacyPolicy) {
     }
 
     public record LoginRequest(@NotBlank @Size(max = 254) String email, @NotBlank @Size(max = 128) String password) {
@@ -72,9 +75,14 @@ public class AuthController {
 
     @PostMapping("/register")
     @Operation(summary = "Registrar cuenta (respuesta identica exista o no el correo)", operationId = "register")
-    public ResponseEntity<Map<String, String>> register(@Valid @RequestBody RegisterRequest req, HttpServletRequest http) {
+    public ResponseEntity<Map<String, String>> register(@Valid @RequestBody RegisterRequest req, HttpServletRequest http,
+            @RequestHeader(value = "X-Client-Type", required = false) String clientType) {
+        if (!Boolean.TRUE.equals(req.acceptPrivacyPolicy())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "PRIVACY_CONSENT_REQUIRED",
+                    "Para crear la cuenta debes autorizar el tratamiento de tus datos personales.");
+        }
         limiter.check("register:ip:" + ClientIp.of(http));
-        auth.register(req.email(), req.password(), req.fullName());
+        auth.register(req.email(), req.password(), req.fullName(), Consent.of(clientType, ClientIp.of(http)));
         return ResponseEntity.accepted().body(Map.of("message",
                 "Si el correo es valido, ya puedes iniciar sesion. Si ya tenias cuenta, te enviaremos un aviso."));
     }

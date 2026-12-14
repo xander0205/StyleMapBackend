@@ -18,7 +18,7 @@ public record Api(MockMvc mvc) {
     public String newUser(String prefix) throws Exception {
         String email = prefix + "-" + UUID.randomUUID().toString().substring(0, 8) + "@test.local";
         mvc.perform(MockMvcRequestBuilders.post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"email\":\"%s\",\"password\":\"%s\",\"fullName\":\"%s\"}".formatted(email, PASSWORD, prefix)))
+                .content("{\"email\":\"%s\",\"password\":\"%s\",\"fullName\":\"%s\",\"acceptPrivacyPolicy\":true}".formatted(email, PASSWORD, prefix)))
                 .andExpect(status().isAccepted());
         return email;
     }

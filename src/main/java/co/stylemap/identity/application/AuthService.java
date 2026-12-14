@@ -45,10 +45,12 @@ public class AuthService {
     private final JdbcClient jdbc;
     private final Clock clock;
     private final String dummyHash;
+    private final PrivacyConsentService privacy;
 
     public AuthService(UserAccountRepository users, UserProfileRepository profiles, RefreshTokenRepository refreshTokens,
             PasswordEncoder passwordEncoder, TokenService tokenService, SecurityProperties props, AuditService audit,
-            JdbcClient jdbc, Clock clock) {
+            JdbcClient jdbc, Clock clock, PrivacyConsentService privacy) {
+        this.privacy = privacy;
         this.users = users;
         this.profiles = profiles;
         this.refreshTokens = refreshTokens;
@@ -68,6 +70,16 @@ public class AuthService {
      */
     @Transactional
     public void register(String email, String password, String fullName) {
+        register(email, password, fullName, null);
+    }
+
+    /**
+     * Igual que {@link #register(String, String, String)} pero guardando la autorizacion de tratamiento de datos
+     * (Ley 1581 de 2012). El endpoint publico siempre la exige; null solo para usos internos (datos demo locales).
+     * Si el correo ya existia no se guarda nada nuevo: la respuesta sigue siendo identica.
+     */
+    @Transactional
+    public void register(String email, String password, String fullName, PrivacyConsentService.Consent consent) {
         Instant now = clock.instant();
         String normalized = UserAccount.normalizeEmail(email);
         if (users.existsByEmail(normalized)) {
@@ -89,6 +101,9 @@ public class AuthService {
             return; // registro concurrente del mismo correo: misma respuesta
         }
         profiles.save(UserProfile.create(user.getId(), fullName, now));
+        if (consent != null) {
+            privacy.record(user.getId(), consent);
+        }
         audit.record(new Entry(user.getId(), "USER_REGISTERED", "user_account", user.getId(), null, null,
                 Outcome.SUCCESS, null, null));
     }
