@@ -1,0 +1,10 @@
+stylemap:
+  security:
+    # Secreto SOLO de pruebas (32 bytes en Base64). No usar en ningun entorno real.
+    jwt-secret: dGVzdC1vbmx5LXNlY3JldC1rZXktc3R5bGVtYXAtMzJi
+  # Las pruebas invocan worker y jobs a mano (deterministas) y usan un correo en memoria.
+  jobs:
+    enabled: false
+  notifications:
+    email:
+      provider: memory

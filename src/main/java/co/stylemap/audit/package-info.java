@@ -1,0 +1,7 @@
+/**
+ * Modulo audit: Registro de auditoria append-only de acciones sensibles.
+ *
+ * <p>Estructura hexagonal: {@code domain}, {@code application}, {@code infrastructure}, {@code interfaces}.
+ * Otros modulos solo consumen sus interfaces de aplicacion, nunca sus repositorios internos.
+ */
+package co.stylemap.audit;

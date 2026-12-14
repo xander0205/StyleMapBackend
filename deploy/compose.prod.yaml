@@ -1,0 +1,94 @@
+# StyleMap - plantilla de despliegue en un servidor (Fase 10). NO se ha desplegado nada: es una referencia revisable.
+# Uso en el servidor (Docker + Compose), con StyleMapBackend y StyleMapFrontend clonados uno al lado del otro:
+#   cp .env.prod.example .env    # y completa los valores (nunca subas .env a Git)
+#   docker compose -f compose.prod.yaml up -d --build --wait
+# Solo Caddy publica puertos (80/443) y obtiene el certificado HTTPS automaticamente para DOMAIN.
+name: stylemap-prod
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: ${DB_NAME:-stylemap}
+      POSTGRES_USER: ${DB_USER:-stylemap}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Define DB_PASSWORD}
+      TZ: UTC
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: always
+    networks: [internal]
+
+  backend:
+    build:
+      context: ../
+    image: stylemap-backend:${APP_VERSION:-latest}
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-stylemap}
+      DB_USER: ${DB_USER:-stylemap}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-20}
+      JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET (openssl rand -base64 48)}
+      CORS_ALLOWED_ORIGINS: https://${DOMAIN:?Define DOMAIN}
+      COOKIE_SECURE: "true"
+      DEMO_SEED: "false"
+      API_DOCS_ENABLED: ${API_DOCS_ENABLED:-false}
+      # Metricas solo en la red interna (no se publica):
+      #   docker compose -f compose.prod.yaml exec backend wget -qO- localhost:8081/actuator/metrics
+      MANAGEMENT_PORT: "8081"
+      MAIL_HOST: ${MAIL_HOST:?Define el SMTP del proveedor de correo}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_SMTP_AUTH: ${MAIL_SMTP_AUTH:-true}
+      MAIL_STARTTLS: ${MAIL_STARTTLS:-true}
+      NOTIFICATIONS_EMAIL_FROM: ${NOTIFICATIONS_EMAIL_FROM:?Define el remitente}
+      LOG_FORMAT: ecs
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+    networks: [internal]
+
+  web:
+    build:
+      context: ../../StyleMapFrontend/web
+    image: stylemap-web:${APP_VERSION:-latest}
+    environment:
+      API_UPSTREAM: http://backend:8080
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: always
+    networks: [internal]
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      DOMAIN: ${DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      web:
+        condition: service_healthy
+    restart: always
+    networks: [internal]
+
+volumes:
+  pgdata:
+  caddy_data:
+
+networks:
+  internal:
