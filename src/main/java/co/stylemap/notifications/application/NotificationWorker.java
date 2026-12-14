@@ -155,7 +155,8 @@ public class NotificationWorker {
                         .param("now", now()).update();
             }
         }
-        return sendPendingEmails(e.id());
+        boolean emails = sendPendingEmails(e.id());
+        return sendPendingPush(e.id()) && emails;
     }
 
     private boolean sendPendingEmails(UUID eventId) {
@@ -178,6 +179,86 @@ public class NotificationWorker {
                         .param("p", email.provider()).param("id", p.id()).update();
                 log.warn("Correo {} no enviado: {}", p.id(), ex.getMessage());
             }
+        }
+        return ok;
+    }
+
+    /**
+     * Envia los push pendientes del evento a todos los telefonos registrados de cada destinatario (en lotes, ver
+     * PushSender). Sin telefonos: SKIPPED (NO_DEVICE). Tokens que Expo reporta como no registrados se borran.
+     * Devuelve false si algun envio fallo y debe reintentarse.
+     */
+    private boolean sendPendingPush(UUID eventId) {
+        record Pending(UUID id, UUID user, String title, String body, String link) {
+        }
+        List<Pending> pending = jdbc.sql("""
+                select id, user_id, title, body, link from notification
+                where outbox_event_id = :ev and channel = 'PUSH' and status in ('PENDING', 'FAILED') and user_id is not null
+                """).param("ev", eventId).query((rs, n) -> new Pending(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                rs.getString(3), rs.getString(4), rs.getString(5))).list();
+        if (pending.isEmpty()) {
+            return true;
+        }
+        List<PushSender.PushMessage> messages = new java.util.ArrayList<>();
+        List<UUID> owner = new java.util.ArrayList<>();
+        for (Pending p : pending) {
+            List<String> tokens = jdbc.sql("select token from device_push_token where user_id = :u order by updated_at desc limit 10")
+                    .param("u", p.user()).query(String.class).list();
+            if (tokens.isEmpty()) {
+                jdbc.sql("update notification set status = 'SKIPPED', skip_reason = 'NO_DEVICE', provider = :p where id = :id")
+                        .param("p", push.provider()).param("id", p.id()).update();
+                continue;
+            }
+            Map<String, String> data = new java.util.HashMap<>();
+            data.put("notificationId", p.id().toString());
+            if (p.link() != null) {
+                data.put("link", p.link());
+            }
+            for (String t : tokens) {
+                messages.add(new PushSender.PushMessage(t, p.title(), p.body(), data));
+                owner.add(p.id());
+            }
+        }
+        if (messages.isEmpty()) {
+            return true;
+        }
+        List<PushSender.PushResult> results;
+        try {
+            results = push.send(messages);
+        } catch (RuntimeException ex) {
+            log.warn("Push no enviado (proveedor {}): {}", push.provider(), ex.getMessage());
+            for (Pending p : pending) {
+                jdbc.sql("update notification set status = 'FAILED', provider = :p where id = :id and status <> 'SKIPPED'")
+                        .param("p", push.provider()).param("id", p.id()).update();
+            }
+            return false;
+        }
+        Map<UUID, int[]> tally = new java.util.HashMap<>(); // [enviados, sin dispositivo, fallidos]
+        for (int i = 0; i < messages.size(); i++) {
+            PushSender.PushResult r = i < results.size() ? results.get(i) : new PushSender.PushResult(messages.get(i).to(), false, false, "NO_RESULT");
+            int[] t = tally.computeIfAbsent(owner.get(i), k -> new int[3]);
+            if (r.ok()) {
+                t[0]++;
+                jdbc.sql("update device_push_token set last_used_at = :now where token = :t").param("now", now()).param("t", r.to()).update();
+            } else if (r.deviceGone()) {
+                t[1]++;
+                jdbc.sql("delete from device_push_token where token = :t").param("t", r.to()).update();
+            } else {
+                t[2]++;
+            }
+        }
+        boolean ok = true;
+        for (var e : tally.entrySet()) {
+            int[] t = e.getValue();
+            String status = t[0] > 0 ? "SENT" : t[2] > 0 ? "FAILED" : "SKIPPED";
+            if ("FAILED".equals(status)) {
+                ok = false;
+            }
+            jdbc.sql("""
+                    update notification set status = :s, provider = :p, skip_reason = :skip,
+                        sent_at = case when :s = 'SENT' then cast(:now as timestamptz) end where id = :id
+                    """).param("s", status).param("p", push.provider()).param("skip", "SKIPPED".equals(status) ? "NO_DEVICE" : null)
+                    .param("now", now()).param("id", e.getKey()).update();
         }
         return ok;
     }

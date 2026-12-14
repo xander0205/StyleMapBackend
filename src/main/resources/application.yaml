@@ -112,3 +112,26 @@ stylemap:
   # Worker del outbox, recordatorios y vencimiento de planes.
   jobs:
     enabled: ${JOBS_ENABLED:true}
+  # Fase 11 (preproductivo). URL publica de la web: a donde vuelve el pagador desde el banco.
+  public-web-url: ${PUBLIC_WEB_URL:http://localhost:4280}
+  # Habeas Data (Ley 1581 de 2012): version vigente de la politica y canal de contacto del responsable.
+  legal:
+    policy-version: ${PRIVACY_POLICY_VERSION:2026-12-14}
+    controller-name: ${PRIVACY_CONTROLLER_NAME:StyleMap}
+    controller-id: ${PRIVACY_CONTROLLER_ID:}
+    contact-email: ${PRIVACY_CONTACT_EMAIL:privacidad@stylemap.local}
+  # Pasarela: simulated (banco simulado local) o wompi (sandbox o produccion segun llaves). Solo se cobra el plan.
+  payments:
+    provider: ${PAYMENTS_PROVIDER:simulated}
+    pending-ttl: ${PAYMENTS_PENDING_TTL:PT30M}
+    wompi:
+      base-url: ${WOMPI_BASE_URL:https://sandbox.wompi.co/v1}
+      public-key: ${WOMPI_PUBLIC_KEY:}
+      private-key: ${WOMPI_PRIVATE_KEY:}
+      integrity-secret: ${WOMPI_INTEGRITY_SECRET:}
+      events-secret: ${WOMPI_EVENTS_SECRET:}
+  # Push: none (se registra SKIPPED) o expo (Expo Push Service para la app movil).
+  push:
+    provider: ${PUSH_PROVIDER:none}
+    expo:
+      access-token: ${EXPO_ACCESS_TOKEN:}

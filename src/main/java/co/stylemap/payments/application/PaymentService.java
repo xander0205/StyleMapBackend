@@ -50,7 +50,9 @@ public class PaymentService {
     }
 
     /** Datos PSE del pagador. El documento va al proveedor y no se guarda. */
-    public record PseDetails(String bankCode, String personType, String documentType, String documentNumber) {
+    /** phone: celular del pagador (lo exige el proveedor real). acceptProviderTerms: acepto los terminos del proveedor. */
+    public record PseDetails(String bankCode, String personType, String documentType, String documentNumber, String phone,
+            Boolean acceptProviderTerms) {
     }
 
     /** Medio de pago: CARD (simulada, inmediata) o PSE (redireccion al banco; se confirma despues). */
@@ -143,7 +145,7 @@ public class PaymentService {
             PseDetails pse = validPse(with.pse());
             PseBank bank = gateway.pseBanks().stream().filter(b -> b.code().equals(pse.bankCode())).findFirst().orElseThrow();
             PseStart start = gateway.startPse(new PseRequest(id, o.amount(), o.currency(), o.description(), o.idempotencyKey(),
-                    bank.code(), pse.personType(), pse.documentType(), pse.documentNumber(), o.returnPath()));
+                    bank.code(), pse.personType(), pse.documentType(), pse.documentNumber(), o.returnPath(), payer(o.payer(), pse)));
             int inserted = insert(o, id, "PENDING", "PSE", start.providerRef(), null, bank, pse.personType(), start.redirectUrl());
             if (inserted == 0) {
                 return byKey(o.payer(), o.idempotencyKey()).orElseThrow();
@@ -215,7 +217,51 @@ public class PaymentService {
             throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "PSE_DOCUMENT_INVALID",
                     "Revisa el tipo y el número de documento (5 a 15 letras o números).");
         }
+        if (pse.phone() != null && !pse.phone().isBlank() && !pse.phone().matches("\\+?[0-9 ]{7,16}")) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "PSE_PHONE_INVALID", "Revisa el número de celular.");
+        }
+        if (gateway.terms().required() && !Boolean.TRUE.equals(pse.acceptProviderTerms())) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "PROVIDER_TERMS_REQUIRED",
+                    "Para pagar debes aceptar el reglamento y la autorización de datos de la pasarela de pagos.");
+        }
         return pse;
+    }
+
+    /** Datos del pagador para el proveedor (correo, nombre y celular). El celular es obligatorio con un proveedor real. */
+    private PaymentGateway.Payer payer(UUID userId, PseDetails pse) {
+        record U(String email, String name, String phone) {
+        }
+        U u = jdbc.sql("""
+                select a.email, p.full_name, p.phone from user_account a left join user_profile p on p.user_id = a.id
+                where a.id = :u
+                """).param("u", userId).query((rs, n) -> new U(rs.getString(1), rs.getString(2), rs.getString(3)))
+                .optional().orElseThrow(NotFound::resource);
+        String phone = pse.phone() != null && !pse.phone().isBlank() ? pse.phone().trim() : u.phone();
+        if (!gateway.simulatedBank() && (phone == null || phone.isBlank())) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "PSE_PHONE_REQUIRED",
+                    "Escribe tu número de celular: la pasarela de pagos lo exige para PSE.");
+        }
+        return new PaymentGateway.Payer(u.email(), u.name() == null || u.name().isBlank() ? u.email() : u.name(), phone,
+                currentClientIp());
+    }
+
+    private static String currentClientIp() {
+        if (org.springframework.web.context.request.RequestContextHolder.getRequestAttributes()
+                instanceof org.springframework.web.context.request.ServletRequestAttributes a) {
+            return a.getRequest().getRemoteAddr();
+        }
+        return null;
+    }
+
+    /** Lo que la pantalla de pago necesita saber de la pasarela configurada. */
+    public record PaymentsInfo(String provider, boolean sandbox, boolean simulatedBank, boolean termsRequired, String termsUrl,
+            String personalDataUrl, boolean phoneRequired) {
+    }
+
+    public PaymentsInfo info() {
+        PaymentGateway.ProviderTerms t = gateway.terms();
+        return new PaymentsInfo(gateway.provider(), gateway.sandbox(), gateway.simulatedBank(), t.required(), t.termsUrl(),
+                t.personalDataUrl(), !gateway.simulatedBank());
     }
 
     @Transactional(readOnly = true)
@@ -229,6 +275,14 @@ public class PaymentService {
      */
     @Transactional
     public PaymentView settle(UUID paymentId, boolean approved, String failureReason) {
+        return settle(paymentId, approved, failureReason, false);
+    }
+
+    /**
+     * lateApproval: el proveedor confirmo la aprobacion de un pago que aqui ya habia vencido (el banco tardo mas que
+     * el plazo). Se aplica igual para no dejar cobrado algo que no se entrego.
+     */
+    private PaymentView settle(UUID paymentId, boolean approved, String failureReason, boolean lateApproval) {
         record P(String status, UUID tenant, UUID context, UUID payer, String purpose, UUID reference, String item,
                 BigDecimal amount, String method) {
         }
@@ -238,7 +292,8 @@ public class PaymentService {
                 """).param("id", paymentId).query((rs, n) -> new P(rs.getString(1), rs.getObject(2, UUID.class),
                 rs.getObject(3, UUID.class), rs.getObject(4, UUID.class), rs.getString(5), rs.getObject(6, UUID.class),
                 rs.getString(7), rs.getBigDecimal(8), rs.getString(9))).optional().orElseThrow(NotFound::resource);
-        if (!"PENDING".equals(p.status())) {
+        boolean late = lateApproval && approved && "EXPIRED".equals(p.status());
+        if (!"PENDING".equals(p.status()) && !late) {
             return byId(paymentId);
         }
         String reason = approved ? null : (failureReason == null || failureReason.isBlank() ? "Rechazado por el banco" : failureReason);
@@ -253,7 +308,50 @@ public class PaymentService {
     @Transactional
     public Optional<PaymentView> settleFromProvider(String providerRef, boolean approved, String failureReason) {
         return jdbc.sql("select id from payment where provider = :p and provider_ref = :r").param("p", gateway.provider())
-                .param("r", providerRef).query(UUID.class).optional().map(id -> settle(id, approved, failureReason));
+                .param("r", providerRef).query(UUID.class).optional().map(id -> settle(id, approved, failureReason, true));
+    }
+
+    /**
+     * Aplica un estado informado por el proveedor (webhook validado o consulta de respaldo). Idempotente: un evento
+     * repetido no cambia nada. Si el valor no coincide con el pago registrado, no se aprueba y queda en la auditoria.
+     */
+    @Transactional
+    public Optional<PaymentView> applyProviderStatus(PaymentGateway.ProviderStatus s) {
+        if (s == null || s.providerRef() == null || !s.isFinal()) {
+            return Optional.empty();
+        }
+        record P(UUID id, BigDecimal amount, UUID tenant, UUID payer) {
+        }
+        Optional<P> found = jdbc.sql("select id, amount, tenant_id, payer_user_id from payment where provider = :p and provider_ref = :r")
+                .param("p", gateway.provider()).param("r", s.providerRef())
+                .query((rs, n) -> new P(rs.getObject(1, UUID.class), rs.getBigDecimal(2), rs.getObject(3, UUID.class),
+                        rs.getObject(4, UUID.class))).optional();
+        if (found.isEmpty()) {
+            return Optional.empty();
+        }
+        P p = found.get();
+        if (s.amountInCents() != null && p.amount().movePointRight(2).longValue() != s.amountInCents()) {
+            audit.record(new Entry(p.payer(), "PAYMENT_AMOUNT_MISMATCH", "payment", p.id(), p.tenant(), null, Outcome.DENIED,
+                    "El valor informado por el proveedor no coincide", Map.of("providerAmountInCents", s.amountInCents().toString(),
+                            "provider", gateway.provider())));
+            return Optional.of(byId(p.id()));
+        }
+        return Optional.of(settle(p.id(), "APPROVED".equals(s.status()), s.reason(), true));
+    }
+
+    /**
+     * Respaldo del webhook: consulta al proveedor el estado de un pago PSE pendiente (o vencido aqui) y lo aplica. Lo usa
+     * la pagina de resultado al volver del banco. Con la pasarela simulada solo devuelve el estado actual.
+     */
+    @Transactional
+    public PaymentView check(UUID actor, UUID paymentId) {
+        PaymentView current = get(actor, paymentId);
+        if (!gateway.simulatedBank() && "PSE".equals(current.method()) && current.providerRef() != null
+                && ("PENDING".equals(current.status()) || "EXPIRED".equals(current.status()))
+                && gateway.provider().equals(current.provider())) {
+            gateway.status(current.providerRef()).ifPresent(this::applyProviderStatus);
+        }
+        return byId(paymentId);
     }
 
     /** Solo con la pasarela simulada: el pagador "responde" en el banco de prueba. */
@@ -267,17 +365,29 @@ public class PaymentService {
         return settle(p.id(), approve, approve ? null : "Rechazado en el banco (simulación)");
     }
 
-    /** Pagos PSE que nunca se confirmaron: pasan a EXPIRED y se avisa al pagador. Idempotente. */
+    /**
+     * Pagos PSE que nunca se confirmaron: pasan a EXPIRED y se avisa al pagador. Idempotente. Con un proveedor real
+     * primero se consulta su estado: si ya tiene respuesta final se aplica esa en vez de vencerlo.
+     */
     @Transactional
     public int expirePending(Duration ttl) {
-        record P(UUID id, UUID tenant, UUID payer) {
+        record P(UUID id, UUID tenant, UUID payer, String providerRef, String provider) {
         }
         List<P> stale = jdbc.sql("""
-                select id, tenant_id, payer_user_id from payment where status = 'PENDING' and created_at <= :limit
+                select id, tenant_id, payer_user_id, provider_ref, provider from payment where status = 'PENDING' and created_at <= :limit
                 for update skip locked
                 """).param("limit", now().minus(ttl)).query((rs, n) -> new P(rs.getObject(1, UUID.class),
-                rs.getObject(2, UUID.class), rs.getObject(3, UUID.class))).list();
+                rs.getObject(2, UUID.class), rs.getObject(3, UUID.class), rs.getString(4), rs.getString(5))).list();
+        int expired = 0;
         for (P p : stale) {
+            if (!gateway.simulatedBank() && p.providerRef() != null && gateway.provider().equals(p.provider())) {
+                Optional<PaymentGateway.ProviderStatus> s = gateway.status(p.providerRef());
+                if (s.isPresent() && s.get().isFinal()) {
+                    applyProviderStatus(s.get());
+                    continue;
+                }
+            }
+            expired++;
             jdbc.sql("""
                     update payment set status = 'EXPIRED', failure_reason = 'El pago no se completó en el banco a tiempo',
                         settled_at = :now, updated_at = :now where id = :id
@@ -287,7 +397,7 @@ public class PaymentService {
             outbox.publish("payment", p.id(), "PAYMENT_EXPIRED", p.tenant(), "payment.expired:" + p.id(),
                     Map.of("paymentId", p.id().toString()));
         }
-        return stale.size();
+        return expired;
     }
 
     /** Estado de un pago: lo ve el pagador, quien administra el negocio que lo recibe o el profesional dueno del espacio. */

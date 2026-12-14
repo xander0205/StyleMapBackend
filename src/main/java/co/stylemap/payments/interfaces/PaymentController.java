@@ -6,6 +6,7 @@ import co.stylemap.payments.application.PaymentService.PayWith;
 import co.stylemap.payments.application.PaymentService.PseDetails;
 import co.stylemap.payments.application.PaymentService.DepositPolicy;
 import co.stylemap.payments.application.PaymentService.PaymentView;
+import co.stylemap.payments.application.PaymentService.PaymentsInfo;
 import co.stylemap.payments.application.PaymentService.PendingDeposit;
 import co.stylemap.payments.application.PaymentService.RefundView;
 import co.stylemap.shared.security.CurrentUser;
@@ -83,6 +84,20 @@ public class PaymentController {
     @Operation(summary = "Bancos disponibles para pagar por PSE", operationId = "pseBanks")
     public List<PseBank> banks() {
         return payments.pseBanks();
+    }
+
+    @PostMapping("/payments/{id}/check")
+    @Operation(summary = "Consultar al proveedor el estado de mi pago PSE (respaldo del webhook, al volver del banco)",
+            operationId = "checkPayment")
+    public PaymentView check(@PathVariable UUID id) {
+        return payments.check(CurrentUser.id(), id);
+    }
+
+    @GetMapping("/public/payments/info")
+    @Operation(summary = "Pasarela configurada: si es simulada o sandbox, terminos a aceptar y datos que exige",
+            operationId = "paymentsInfo")
+    public PaymentsInfo info() {
+        return payments.info();
     }
 
     @GetMapping("/payments/{id}")

@@ -30,6 +30,10 @@ public class ProductionGuard {
         if (env.getProperty("springdoc.api-docs.enabled", Boolean.class, true)) {
             log.warn("La documentacion OpenAPI/Swagger esta publica. En produccion usa API_DOCS_ENABLED=false.");
         }
+        if ("simulated".equals(env.getProperty("stylemap.payments.provider", "simulated"))) {
+            log.warn("PAYMENTS_PROVIDER=simulated: cualquier usuario puede aprobar su propio pago en el banco simulado. "
+                    + "Usalo solo en pruebas cerradas; con Wompi usa PAYMENTS_PROVIDER=wompi.");
+        }
         if (env.getProperty("stylemap.cors.allowed-origins", "").contains("localhost")) {
             log.warn("CORS_ALLOWED_ORIGINS incluye localhost. En produccion deja solo el dominio real (https).");
         }

@@ -1,6 +1,7 @@
 package co.stylemap.payments.infrastructure;
 
 import co.stylemap.payments.application.PaymentGateway;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -14,6 +15,7 @@ import java.util.UUID;
  * el usuario elige aprobar o rechazar. Las referencias son deterministas por clave de idempotencia.
  */
 @Component
+@ConditionalOnProperty(name = "stylemap.payments.provider", havingValue = "simulated", matchIfMissing = true)
 public class MockPaymentGateway implements PaymentGateway {
 
     /** Lista de ejemplo con nombres de bancos colombianos; los codigos son ficticios (un proveedor real da los suyos). */
