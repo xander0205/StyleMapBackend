@@ -834,3 +834,80 @@ Pedido (probado con Barbería A):
 - En el navegador:
   - Como dueña de Barbería A: el calendario muestra la jornada de Pablo Barbero de lunes a sábado de 7:00 a 11:00, y los formularios de fila y jornadas están alineados.
   - Como Pablo: el perfil muestra las especialidades en columnas, y Mi historial muestra «Página 1 de 1».
+
+## Fase 11 — Preproductivo (2026-12-14)
+Pedido de Alexander: salir a un ambiente preproductivo con el subdominio `stylemap.inserticsas.com`, Android con
+distribución interna y Expo Go para las pruebas de negocios, profesionales y clientes. Arquitectura: una VM Oracle Cloud
+Always Free (Ampere A1 ARM64, Ubuntu 24.04, Bogotá) con `deploy/compose.prod.yaml` y Caddy; correo con Brevo SMTP;
+pagos PSE con Wompi sandbox; push con Expo Push Service. Guía: `StyleMapBackend/docs/despliegue-preproductivo.md`.
+
+**Habeas Data (Ley 1581 de 2012) — IMPLEMENTADO**
+- Backend: migración V21 `user_data_consent` (versión de la política, fecha UTC, canal WEB/MOBILE e IP). Una fila por
+  aceptación; nunca se borra.
+- `POST /auth/register` exige `acceptPrivacyPolicy: true` (si falta: 400 `PRIVACY_CONSENT_REQUIRED`) y guarda la
+  versión vigente (`stylemap.legal.policy-version`, por defecto `2026-12-14`). Si el correo ya existía no se guarda
+  nada nuevo y la respuesta sigue igual (sin enumeración).
+- `GET /public/legal`: versión vigente, responsable y correo de contacto (`PRIVACY_*`).
+- Cuentas anteriores: no se bloquean; quedan sin autorización y pueden aceptarla con `POST /me/privacy-consent`
+  (`GET /me/privacy-consent` dice si está al día).
+- Web: casilla sin marcar en el registro con enlaces a `/privacidad` y `/terminos`; las dos páginas son un borrador con
+  el aviso «Borrador pendiente de revisión legal» (responsable, finalidades, derechos del titular, canal de contacto
+  configurable y proveedores que pueden alojar datos fuera de Colombia). Enlaces también en el pie de página.
+- App: la misma casilla y enlaces (abren las páginas web), y enlaces en Mi cuenta.
+- PENDIENTE: pedir la autorización al activar una cuenta corporativa (`/activar`) y un aviso para que las cuentas
+  anteriores acepten la política.
+
+**Pagos PSE con Wompi sandbox — IMPLEMENTADO**
+- `PAYMENTS_PROVIDER=simulated|wompi` (por defecto `simulated`; el banco simulado local no cambia).
+- `WompiPaymentGateway`: bancos de `GET /pse/financial_institutions`; tokens de aceptación de `GET /merchants/info`
+  (con respaldo al endpoint anterior); `POST /transactions` con firma de integridad
+  SHA256(referencia + centavos + moneda + secreto); espera la URL del banco (`async_payment_url`) y redirige allí.
+  La referencia es el id del pago y el retorno es `https://DOMINIO/pagos/resultado/<id>`.
+- Webhook público `POST /api/v1/payments/webhooks/wompi`: valida el checksum del evento (propiedades +
+  timestamp + secreto de eventos), es idempotente y no aprueba si el valor no coincide (queda en auditoría).
+- Respaldo: `POST /payments/{id}/check` consulta el estado a Wompi. El job de vencimiento consulta antes de vencer,
+  y una aprobación tardía de un pago ya vencido se aplica igual (no queda cobrado algo sin entregar).
+- El pagador acepta el reglamento y la autorización de datos de Wompi (`acceptProviderTerms`) y da su celular.
+  `GET /public/payments/info` le dice a la web y a la app qué pedir.
+- Solo se cobra la suscripción del plan (ADR-0024). Wompi no permite reembolsos PSE por API: quedan como fallidos
+  para gestión manual (los anticipos siguen apagados).
+- Web: el formulario de pago muestra los bancos del proveedor, el celular y la casilla de términos de Wompi; lleva a la
+  página del banco y vuelve a `/pagos/resultado/:id`, que consulta el estado (también sin sesión explica cómo verlo).
+- App: nueva pantalla `/pagar-plan` (planes de profesional y de un negocio recién creado). Abre el banco en el
+  navegador y, al volver a la app, consulta el resultado. Con el banco simulado se aprueba o rechaza en la app.
+
+**Push con Expo — IMPLEMENTADO**
+- Backend: migración V22 `device_push_token`; `POST /me/push-tokens` y `DELETE /me/push-tokens?token=`.
+  `PUSH_PROVIDER=none|expo`. El worker del outbox envía los push pendientes en lotes de hasta 100 a
+  `https://exp.host/--/api/v2/push/send`, borra los tokens con `DeviceNotRegistered` y marca SKIPPED (`NO_DEVICE`) a
+  quien no tiene teléfono registrado. Nuevas plantillas push para turno llamado o cancelado, citas canceladas,
+  reprogramadas o reasignadas, adelanto ofrecido, cupo en lista de espera y resultado de pagos.
+- App: `expo-notifications` y `expo-device` (con `npx expo install`). Pide permiso después de iniciar sesión, registra
+  el token y lo borra al cerrar sesión. Al tocar un aviso abre su pantalla (o la pestaña Avisos). En Expo Go (Android,
+  SDK 53+) no hay push remoto: el registro se omite en silencio. Para la APK se necesita Firebase (`google-services.json`
+  y llave FCM V1 en EAS).
+
+**EAS — IMPLEMENTADO (sin ejecutar `eas build` ni `eas login`)**
+- `mobile/eas.json` con perfiles `development`, `preview` (APK, distribución interna, canal `preview`,
+  `EXPO_PUBLIC_API_URL=https://stylemap.inserticsas.com`) y `production`.
+- `expo-updates` con `runtimeVersion` por versión de SDK (compatible con Expo Go) y `app.config.js` que toma el
+  `projectId` de EAS y `google-services.json` si existen. Comandos `npm run build:apk` y `npm run update:preview`.
+
+**Despliegue — IMPLEMENTADO (sin desplegar)**
+- `deploy/setup-vm.sh`: actualizaciones automáticas, Docker y Compose, puertos 80/443 en el iptables de Oracle
+  (persistente), swap de 2 GB, zona horaria de Bogotá, usuario `stylemap` en el grupo docker, SSH solo con llave y
+  fail2ban.
+- `deploy/deploy.sh`: `git pull` de ambos repos, `docker compose up -d --build --wait`, prueba de humo de
+  `/actuator/health` (red interna) y de `https://$DOMAIN`, y programa el respaldo diario.
+- `deploy/backup.sh`: retención de 14 días y copia opcional con rclone (`BACKUP_REMOTE`).
+- `.env.prod.example` y `compose.prod.yaml` con dominio, Brevo, Wompi, push y Habeas Data.
+- Imágenes base verificadas con variante `linux/arm64` (temurin 25 jdk/jre-alpine, node 24-alpine,
+  nginx 1.29-alpine, postgres 18-alpine, caddy 2-alpine).
+- nginx pasa el `X-Forwarded-Proto` real que envía Caddy.
+- Aviso al arrancar con `PAYMENTS_PROVIDER=simulated` fuera de local (cualquiera podría aprobar su propio pago).
+
+**Pruebas**
+- Backend: 139/139 (nuevas: `PreproductionIntegrationTests`, con Wompi y Expo simulados por un servidor HTTP local).
+- Web: 49/49 y build OK (nuevas: `register.spec.ts`, `payment-result.spec.ts` y el caso Wompi de `plan-checkout.spec.ts`).
+- App: `tsc` sin errores, `expo-doctor` 20/20 y `expo export --platform android` OK.
+- Imágenes de backend y web construidas para `linux/arm64` con `docker buildx` (emulación) sin errores.

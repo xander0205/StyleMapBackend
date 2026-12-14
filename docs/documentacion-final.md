@@ -1,4 +1,4 @@
-# StyleMap — Documentación de entrega (Fases 1 a 10)
+# StyleMap — Documentación de entrega (Fases 1 a 11)
 
 Fecha: 2026-12-12. Este documento resume qué es StyleMap, cómo está construido, qué hace cada fase y qué falta para
 salir a producción. Es igual en los dos repositorios (`StyleMapBackend/docs` y `StyleMapFrontend/docs`). El detalle de
@@ -133,13 +133,35 @@ notificaciones salen por un outbox transaccional con un worker idempotente. Más
   - CI con auditoría de dependencias y validación de la plantilla.
   - Detalle en ADR-0019.
 
+### Fase 11 — Preproductivo: IMPLEMENTADO (listo para desplegar; el despliegue lo hace el dueño)
+- **Destino:** `https://stylemap.inserticsas.com` en una VM Oracle Cloud Always Free (ARM64, Bogotá) con
+  `deploy/compose.prod.yaml` y Caddy. Guía paso a paso para no expertos: `StyleMapBackend/docs/despliegue-preproductivo.md`.
+- **Habeas Data (Ley 1581 de 2012):** el registro exige la autorización (casilla sin marcar en web y app) y guarda la
+  prueba (versión, fecha, canal e IP, migración V21). Páginas `/privacidad` y `/terminos` en borrador pendiente de
+  revisión legal. Las cuentas anteriores no se bloquean.
+- **Pagos:** adaptador Wompi (sandbox) para PSE detrás de la misma interfaz (`PAYMENTS_PROVIDER=simulated|wompi`):
+  bancos reales del proveedor, tokens de aceptación, firma de integridad, webhook firmado e idempotente en
+  `/api/v1/payments/webhooks/wompi` y consulta de estado como respaldo. Web y app vuelven a una página de resultado.
+  Solo se cobra la suscripción del plan.
+- **Push:** tokens de dispositivo (V22) y envío por Expo Push Service en lotes desde el outbox (`PUSH_PROVIDER=expo`);
+  la app pide permiso al iniciar sesión y abre la pantalla del aviso al tocarlo. En Expo Go no hay push remoto.
+- **App Android:** `mobile/eas.json` (APK interna con el perfil `preview`) y EAS Update para publicar cambios sin
+  reinstalar, también visibles en Expo Go.
+- **Operación:** `setup-vm.sh`, `deploy.sh` (pull, build, arranque y prueba de humo) y respaldo nocturno con
+  retención de 14 días y copia opcional fuera del servidor (rclone).
+- **Correo:** Brevo SMTP con `no-reply@inserticsas.com` (dominio autenticado con SPF fusionado, DKIM y DMARC).
+
 ## 4. Cómo correrlo y probarlo
 - Levantar: `C:\StyleMap\up.ps1`. Web en http://localhost:4280 y correos en http://localhost:8025.
 - Paso a paso con todas las cuentas demo y la app móvil: `guia-de-pruebas-local.md`.
+- Despliegue preproductivo: `StyleMapBackend/docs/despliegue-preproductivo.md`.
 - Pruebas automáticas: `C:\StyleMap\test.ps1`. El backend corre en Docker porque el equipo no tiene JDK 25.
 
 | Verificación final (2026-12-12) | Resultado |
 |---|---|
+| **Fase 11 (2026-12-14)** backend `mvnw verify` | 139/139 |
+| **Fase 11** web `ng test` y `ng build` | 49/49 y build OK |
+| **Fase 11** móvil `tsc`, `expo-doctor`, `expo export` | sin errores, 20/20, OK |
 | Backend `mvnw verify` (Testcontainers) | 122/122 |
 | Web `ng test` y `ng build` | 29/29 y build OK |
 | Móvil `tsc --noEmit`, `expo-doctor` | sin errores, 20/20 |
@@ -147,18 +169,21 @@ notificaciones salen por un outbox transaccional con un worker idempotente. Más
 | Entorno Docker local (`up.ps1`) | todo en verde, migración V14 aplicada |
 
 ## 5. Para salir a producción (decisiones del dueño)
-1. **Nube y dominio.** La plantilla funciona en cualquier servidor con Docker. Si se prefiere una base administrada,
-   basta cambiar `DB_URL`.
-2. **Proveedor de correo** (SMTP con usuario y clave), de **pagos** (PSE y tarjeta real) y de **push**. Hoy cada uno
-   tiene un adaptador y un simulador local.
-3. **Precios comerciales** de los planes, desde Plataforma > Planes.
-4. **Respaldos:** programar `deploy/backup.sh` a diario, guardar copias fuera del servidor y probar una restauración.
+Decidido para el preproductivo (Fase 11): Oracle Cloud (ARM64, Bogotá), subdominio `stylemap.inserticsas.com`, Brevo
+para el correo, Wompi sandbox para PSE, Expo para push y APK de distribución interna. Pendiente:
+1. **Seguir la guía** `despliegue-preproductivo.md`: crear las cuentas (Oracle, Brevo, Wompi, Expo, Firebase), el
+   registro DNS, el `.env` del servidor y ejecutar `deploy.sh`.
+2. **Precios comerciales** de los planes, desde Plataforma > Planes (en preproductivo, los de prueba).
+3. **Revisión legal** de `/privacidad` y `/terminos` (hoy son un borrador) antes de abrir a público o pasar Wompi a
+   producción.
+4. **Respaldos:** configurar la copia fuera del servidor (`BACKUP_REMOTE`) y probar una restauración.
 5. **Monitoreo:** conectar un colector a las métricas del puerto interno y alertar si el outbox tiene eventos muertos
    o atascados.
-6. **App móvil:** publicarla en las tiendas con EAS Build. Requiere cuentas de desarrollador de Apple y Google.
-7. **Revisión legal:** términos, tratamiento de datos (Ley 1581 de 2012) y política de reseñas.
+6. **Tiendas:** publicar la app en Google Play y App Store con EAS (requiere cuentas de desarrollador). Por ahora Android
+   va por APK interna.
+7. **Pagos reales:** llaves de producción de Wompi cuando el comercio esté aprobado.
 
-Nada de esto se ha contratado, publicado ni desplegado.
+Nada se ha contratado ni desplegado: lo hace el dueño con sus cuentas siguiendo la guía.
 
 ## 6. Riesgos conocidos
 - Bloqueos, ausencias y cierres no se sincronizan entre las agendas del profesional. Es una decisión de privacidad; las

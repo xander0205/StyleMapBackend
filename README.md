@@ -57,11 +57,15 @@ Pruebas (Testcontainers, requiere Docker): `C:\StyleMap\test.ps1 -Only backend`.
 
 ## Variables de entorno
 Ver `.env.example`. Producción: `deploy/.env.prod.example` (`MANAGEMENT_PORT`, `API_DOCS_ENABLED`, `MAIL_USERNAME`/`MAIL_PASSWORD`,
+`PAYMENTS_PROVIDER` + `WOMPI_*`, `PUSH_PROVIDER`, `PUBLIC_WEB_URL`, `PRIVACY_*`,
 `MAIL_SMTP_AUTH`, `MAIL_STARTTLS`, `FORWARD_HEADERS_STRATEGY`).
 
 ## Despliegue y operación
-- `deploy/compose.prod.yaml` + `Caddyfile`: plantilla con HTTPS automático. No se ha desplegado nada.
-- `deploy/backup.sh`: respaldo con pg_dump (restaurar es destructivo; ver el archivo).
+- **Preproductivo (Fase 11): guía paso a paso en [`docs/despliegue-preproductivo.md`](docs/despliegue-preproductivo.md)**
+  (Oracle Cloud ARM64 en Bogotá, `stylemap.inserticsas.com`, Brevo, Wompi sandbox, push con Expo, APK interna).
+- `deploy/setup-vm.sh` (prepara la VM una vez), `deploy/deploy.sh` (actualiza, publica y prueba), `deploy/backup.sh`
+  (respaldo diario con retención de 14 días y copia opcional con rclone).
+- `deploy/compose.prod.yaml` + `Caddyfile`: HTTPS automático. Variables en `deploy/.env.prod.example`.
 - Prueba de carga local de solo lectura: `node perf/load-test.mjs` (variables API, USERS, SECONDS).
 
 ## Documentación
