@@ -24,7 +24,7 @@ docker compose -f compose.prod.yaml up -d --build --wait --wait-timeout 600
 docker image prune -f >/dev/null || true
 
 echo "== 3/4 Prueba de humo"
-if docker compose -f compose.prod.yaml exec -T backend wget -qO- http://localhost:8080/actuator/health | grep -q '"UP"'; then
+if docker compose -f compose.prod.yaml exec -T backend sh -c 'wget -qO- http://localhost:${MANAGEMENT_PORT:-8080}/actuator/health' | grep -q '"UP"'; then
   echo "OK  backend /actuator/health (red interna)"
 else
   echo "ERROR backend no esta sano. Revisa: docker compose -f compose.prod.yaml logs --tail=200 backend"; exit 1
