@@ -23,6 +23,85 @@ Tiempo estimado: 2 a 3 horas la primera vez (sobre todo esperando la verificaci�
 
 ---
 
+## Por dónde empezar
+
+El despliegue se reparte entre **lo que haces tú** (cuentas, DNS y llaves) y **lo que hace Claude** desde
+`C:\StyleMap` con Remote Control (todo lo del servidor). El mínimo para que Claude arranque es: **VM creada, IP
+pública, llave SSH cargada y registro DNS creado**. Brevo, Wompi, Expo y Firebase pueden ir en paralelo y se agregan
+después volviendo a ejecutar `deploy.sh`.
+
+**Orden recomendado**
+
+| Paso | Quién | Sección | Resultado |
+|---|---|---|---|
+| 1 | Tú | (a) a.1 a a.5 | VM *Running* e `IP_PUBLICA` |
+| 2 | Tú | (b) | `stylemap.inserticsas.com` apunta a la IP |
+| 3 | Tú | "Lo que Claude necesita" (abajo) | Llave en el agente SSH y archivo de secretos |
+| 4 | Claude | (e) e.1 a e.4 | Servidor preparado y web publicada con HTTPS |
+| 5 | Tú | (c) y (d), en paralelo | Llaves de Brevo y de Wompi en el archivo de secretos |
+| 6 | Claude | (e) e.3 y e.4 otra vez | Correo y PSE sandbox activos |
+| 7 | Tú y Claude | (e) e.5 y e.6 | Tú te registras en la web; Claude te da el rol de plataforma y carga precios de prueba |
+| 8 | Tú | (f) f.1 y f.2 | Cuenta Expo con `eas login` hecho en `C:\StyleMap` y Firebase creado |
+| 9 | Claude | (f) f.3 y f.4 | Enlace de la APK y actualización para Expo Go |
+| 10 | Claude | (g) y (h) | Respaldo probado y lista de verificación completa |
+
+### Lo que Claude necesita para continuar
+
+**a) La IP pública**, escrita en el hilo del proyecto (no es secreta).
+
+**b) La llave SSH** en `C:\Users\<tu usuario>\.ssh\stylemap_oci` (a.3). Si le pusiste frase de seguridad, cárgala en el
+agente de Windows para que Claude pueda conectarse sin pedirla. En PowerShell **como administrador**:
+
+```powershell
+Get-Service ssh-agent | Set-Service -StartupType Automatic
+```
+
+```powershell
+Start-Service ssh-agent
+```
+
+Luego, en PowerShell normal:
+
+```powershell
+ssh-add $HOME\.ssh\stylemap_oci
+```
+
+Prueba (debe responder `ok` sin pedir nada):
+
+```powershell
+ssh -i $HOME\.ssh\stylemap_oci ubuntu@IP_PUBLICA "echo ok"
+```
+
+**c) El archivo de secretos** `C:\StyleMap\secretos\pre.env`, **fuera** de las carpetas de los repositorios (nunca en
+Git ni en el chat). Ya existe con la plantilla; llena las líneas que tengas y deja vacías las demás:
+
+```
+MAIL_USERNAME=
+MAIL_PASSWORD=
+WOMPI_PUBLIC_KEY=
+WOMPI_PRIVATE_KEY=
+WOMPI_INTEGRITY_SECRET=
+WOMPI_EVENTS_SECRET=
+PRIVACY_CONTROLLER_NAME=
+PRIVACY_CONTROLLER_ID=
+PRIVACY_CONTACT_EMAIL=
+```
+
+Los nombres son los mismos de `deploy/.env.prod.example`. Claude copia este archivo al servidor por `scp`, genera
+`DB_PASSWORD` y `JWT_SECRET` allá y arma el `.env`. Mientras las llaves de Wompi estén vacías, se publica con
+`PAYMENTS_PROVIDER=simulated` **solo para pruebas cerradas**: con el banco simulado cualquiera puede "aprobar" su propio
+pago, no lo dejes así con usuarios reales. Sin las credenciales de Brevo no salen correos (ni el de activación de
+cuentas).
+
+**d) El correo** con el que te registrarás como administrador de plataforma (e.5).
+
+**e) La señal.** Cuando a), b) y el DNS estén listos, escribe en el hilo: **"Listo, IP \<la IP\>"**. Claude toma desde
+ahí.
+
+Las secciones (a) a (h) de abajo siguen siendo el detalle de cada paso.
+
+---
+
 ## (a) Oracle Cloud: cuenta y servidor
 
 ### a.1 Crear la cuenta
