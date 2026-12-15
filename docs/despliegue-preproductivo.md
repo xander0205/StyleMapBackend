@@ -138,6 +138,54 @@ y `stylemap_oci.pub` (pública, la que se sube a Oracle).
    *Availability domain*.
 8. Cuando esté en verde (*Running*), copia la **Public IP address**. La llamaremos `IP_PUBLICA`.
 
+### a.4b Si sale "Out of capacity"
+Bogotá tiene un solo dominio de disponibilidad y la capacidad ARM gratuita se agota con frecuencia. La salida es
+pasar la cuenta a pago por uso y dejar que un script reintente la creación hasta que aparezca un hueco.
+
+1. **Pasar a Pay As You Go**: menú ☰ → **Billing & Cost Management** → **Upgrade and Manage Payment** → *Upgrade to
+   Pay As You Go*. Registra la tarjeta. Los recursos **Always Free** siguen siendo gratis (1 OCPU y 6 GB están
+   dentro de lo gratuito). Las cuentas de pago tienen prioridad en la capacidad. **Mantén la alerta de presupuesto de
+   US$1** (a.2) para enterarte si algo empieza a cobrar.
+2. **Instalar el OCI CLI** (PowerShell):
+
+   ```powershell
+   winget install --id Oracle.OCI-CLI
+   ```
+
+   Cierra y abre PowerShell. `oci --version` debe responder.
+3. **Crear la llave de API**: arriba a la derecha, tu perfil → **My profile** → **API keys** → **Add API key** →
+   *Generate API key pair* → **Download private key** y guárdala como `C:\Users\<tu usuario>\.oci\oci_api_key.pem`
+   (crea la carpeta `.oci`). Clic en **Add**: aparece una **vista previa del archivo de configuración**. Cópiala en
+   `C:\Users\<tu usuario>\.oci\config` (archivo sin extensión) y corrige la línea `key_file`:
+
+   ```
+   [DEFAULT]
+   user=ocid1.user.oc1..(viene en la vista previa)
+   fingerprint=(viene en la vista previa)
+   tenancy=ocid1.tenancy.oc1..(viene en la vista previa)
+   region=sa-bogota-1
+   key_file=C:\Users\<tu usuario>\.oci\oci_api_key.pem
+   ```
+
+   Prueba: `oci iam region list` debe listar regiones. **No pegues** la llave ni el config en el chat.
+4. **Lanzar el script** (con la llave SSH de a.3 ya creada). Lo puedes dejar corriendo en una ventana minimizada:
+
+   ```powershell
+   Start-Process powershell -WindowStyle Minimized -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File C:\StyleMap\StyleMapBackend\deploy\oci-crear-vm.ps1'
+   ```
+
+   Por defecto crea `stylemap-pre` con 1 OCPU, 6 GB y disco de 50 GB, y reintenta cada ~3 minutos hasta 48 horas.
+   Opciones: `-Ocpus 2 -MemoryGb 12` (también gratis, pero más difícil de conseguir), `-IntervalSeconds`,
+   `-MaxHours`. Si no hay una subred pública, crea la red `stylemap-vcn` con los puertos 22, 80 y 443 abiertos. Si ya
+   existe una subred pública, la usa: revisa que tenga 80 y 443 abiertos (a.5). Nunca crea una segunda instancia.
+5. **Ver el avance**:
+
+   ```powershell
+   Get-Content C:\StyleMap\secretos\oci-crear-vm.log -Tail 20 -Wait
+   ```
+
+   Cuando lo logre, la IP queda en `C:\StyleMap\secretos\ip-publica.txt`. Con esa IP sigue en (b).
+
 ### a.5 Abrir los puertos 80 y 443 en la Security List
 1. En la instancia, clic en la **Subnet** → **Security Lists** → la *Default Security List*.
 2. **Add Ingress Rules** (dos reglas):
