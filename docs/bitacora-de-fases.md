@@ -991,3 +991,13 @@ discreto que le diga si el sistema está en línea. Aprobó la propuesta visual 
   punto verde y rojo). Aviso de presupuesto de estilos de la portada (6,6 kB sobre 4 kB de aviso; el error es 8 kB).
   App: `tsc` y expo-doctor 20/20. Revisada en el navegador a 1366 px y 375 px sin desbordes.
 - PENDIENTE: número de WhatsApp propio de StyleMap y horario de atención.
+
+## Los botones para gente nueva llevan a crear cuenta (2026-12-16)
+Pedido de Alexander: «Registrar mi negocio», «Soy profesional», «Crear mi perfil» y los del pie de página llevaban a
+Ingresar; deben llevar directo al registro.
+- **Web (IMPLEMENTADO)**: `authGuard` lee `data.authPage`; `/empezar` tiene `authPage: 'registro'`, así que sin sesión
+  manda a `/registro?volver=/empezar` (tras crear la cuenta sigue a «¿Cómo planeas usar StyleMap?»). Las demás áreas
+  siguen mandando a Ingresar. Prueba nueva `auth.guard.spec.ts`.
+- **App (IMPLEMENTADO)**: `/registro` y `/cuenta?modo=registro` abren Mi cuenta en «Crear cuenta»; Empezar sin sesión
+  ofrece «Crear cuenta».
+- Pruebas: web 60/60 y build OK; app `tsc` y expo-doctor 20/20.
