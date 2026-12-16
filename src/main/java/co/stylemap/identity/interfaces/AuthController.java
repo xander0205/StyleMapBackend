@@ -3,6 +3,7 @@ package co.stylemap.identity.interfaces;
 import co.stylemap.identity.application.AuthService;
 import co.stylemap.identity.application.AuthService.Tokens;
 import co.stylemap.identity.application.LoginRateLimiter;
+import co.stylemap.identity.application.PrivacyConsentService;
 import co.stylemap.identity.application.PrivacyConsentService.Consent;
 import co.stylemap.shared.config.SecurityProperties;
 import co.stylemap.shared.security.ClientIp;
@@ -47,8 +48,10 @@ public class AuthController {
     private final AuthService auth;
     private final LoginRateLimiter limiter;
     private final SecurityProperties props;
+    private final PrivacyConsentService legal;
 
-    public AuthController(AuthService auth, LoginRateLimiter limiter, SecurityProperties props) {
+    public AuthController(AuthService auth, LoginRateLimiter limiter, SecurityProperties props, PrivacyConsentService legal) {
+        this.legal = legal;
         this.auth = auth;
         this.limiter = limiter;
         this.props = props;
@@ -58,7 +61,9 @@ public class AuthController {
                                   @NotBlank @Size(min = 10, max = 128) String password,
                                   @NotBlank @Size(max = 150) String fullName,
                                   // Habeas Data: autorizacion expresa (en la web y la app la casilla no viene marcada).
-                                  Boolean acceptPrivacyPolicy) {
+                                  Boolean acceptPrivacyPolicy,
+                                  // Prueba piloto: aceptacion de sus terminos, aparte (obligatoria mientras el piloto este activo).
+                                  Boolean acceptPilotTerms) {
     }
 
     public record LoginRequest(@NotBlank @Size(max = 254) String email, @NotBlank @Size(max = 128) String password) {
@@ -80,6 +85,10 @@ public class AuthController {
         if (!Boolean.TRUE.equals(req.acceptPrivacyPolicy())) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "PRIVACY_CONSENT_REQUIRED",
                     "Para crear la cuenta debes autorizar el tratamiento de tus datos personales.");
+        }
+        if (legal.pilotEnabled() && !Boolean.TRUE.equals(req.acceptPilotTerms())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "PILOT_TERMS_REQUIRED",
+                    "Para crear la cuenta debes aceptar los términos de la prueba piloto.");
         }
         limiter.check("register:ip:" + ClientIp.of(http));
         auth.register(req.email(), req.password(), req.fullName(), Consent.of(clientType, ClientIp.of(http)));

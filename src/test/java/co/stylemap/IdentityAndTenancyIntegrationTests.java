@@ -64,7 +64,7 @@ class IdentityAndTenancyIntegrationTests {
         void registrationDoesNotRevealExistingEmails() throws Exception {
             String email = api.newUser("dup");
             String again = mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"email\":\"%s\",\"password\":\"Otra-Clave-9999\",\"fullName\":\"x\",\"acceptPrivacyPolicy\":true}".formatted(email.toUpperCase())))
+                            .content("{\"email\":\"%s\",\"password\":\"Otra-Clave-9999\",\"fullName\":\"x\",\"acceptPrivacyPolicy\":true,\"acceptPilotTerms\":true}".formatted(email.toUpperCase())))
                     .andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString();
             assertThat(again).contains("Si el correo es valido");
             // La contrasena original sigue siendo la valida: el segundo registro no altero la cuenta.

@@ -112,10 +112,10 @@ class PreproductionIntegrationTests {
         assertThat(jdbc.sql("select count(*) from user_account where email = :e").param("e", email).query(Integer.class).single())
                 .isZero();
         mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON).header("X-Client-Type", "mobile")
-                .content(base + ",\"acceptPrivacyPolicy\":true}")).andExpect(status().isAccepted());
+                .content(base + ",\"acceptPrivacyPolicy\":true,\"acceptPilotTerms\":true}")).andExpect(status().isAccepted());
         Map<String, Object> row = jdbc.sql("""
                 select c.policy_version, c.channel, c.ip from user_data_consent c join user_account a on a.id = c.user_id
-                where a.email = :e
+                where a.email = :e and c.document = 'PRIVACY'
                 """).param("e", email).query().singleRow();
         assertThat(row.get("policy_version")).isEqualTo("2026-12-14");
         assertThat(row.get("channel")).isEqualTo("MOBILE");
@@ -135,6 +135,51 @@ class PreproductionIntegrationTests {
                 .andExpect(jsonPath("$.upToDate").value(true)).andExpect(jsonPath("$.channel").value("WEB"));
     }
 
+
+    @Test
+    void pilotTermsAreAcceptedApartAndOlderAccountsMustAcceptThem() throws Exception {
+        String email = "piloto-" + UUID.randomUUID().toString().substring(0, 8) + "@test.local";
+        String base = "{\"email\":\"%s\",\"password\":\"%s\",\"fullName\":\"Piloto\",\"acceptPrivacyPolicy\":true".formatted(email, Api.PASSWORD);
+        mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON).content(base + "}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PILOT_TERMS_REQUIRED"));
+        mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON)
+                        .content(base + ",\"acceptPilotTerms\":false}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PILOT_TERMS_REQUIRED"));
+        assertThat(jdbc.sql("select count(*) from user_account where email = :e").param("e", email).query(Integer.class).single())
+                .isZero();
+        mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON)
+                .content(base + ",\"acceptPilotTerms\":true}")).andExpect(status().isAccepted());
+        Map<String, Object> row = jdbc.sql("""
+                select c.policy_version, c.channel from user_data_consent c join user_account a on a.id = c.user_id
+                where a.email = :e and c.document = 'PILOT_TERMS'
+                """).param("e", email).query().singleRow();
+        assertThat(row.get("policy_version")).isEqualTo("2026-12-16");
+        assertThat(row.get("channel")).isEqualTo("WEB");
+
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/public/legal"))
+                .andExpect(jsonPath("$.pilot.enabled").value(true))
+                .andExpect(jsonPath("$.pilot.termsVersion").value("2026-12-16"))
+                .andExpect(jsonPath("$.pilot.startDate").value("2026-12-16"))
+                .andExpect(jsonPath("$.pilot.endDate").value("2027-02-14"));
+        String token = api.login(email);
+        api.get(token, "/api/v1/me/legal-consents").andExpect(jsonPath("$.allUpToDate").value(true))
+                .andExpect(jsonPath("$.pilotTerms.upToDate").value(true));
+
+        // Cuenta anterior al piloto: tiene la politica de datos pero no los terminos del piloto.
+        jdbc.sql("delete from user_data_consent where document = 'PILOT_TERMS' and user_id = (select id from user_account where email = :e)")
+                .param("e", email).update();
+        api.get(token, "/api/v1/me/legal-consents").andExpect(jsonPath("$.allUpToDate").value(false))
+                .andExpect(jsonPath("$.privacy.upToDate").value(true)).andExpect(jsonPath("$.pilotTerms.upToDate").value(false));
+        api.post(token, "/api/v1/me/legal-consents", "{\"acceptPilotTerms\":false}").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("PILOT_TERMS_REQUIRED"));
+        api.post(token, "/api/v1/me/legal-consents", "{\"acceptPilotTerms\":true}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.allUpToDate").value(true));
+        // Sin nada pendiente no se duplican filas.
+        api.post(token, "/api/v1/me/legal-consents", "{}").andExpect(status().isOk());
+        assertThat(jdbc.sql("""
+                select count(*) from user_data_consent c join user_account a on a.id = c.user_id where a.email = :e
+                """).param("e", email).query(Integer.class).single()).isEqualTo(2);
+    }
     // ------------------------------------------------------------------ Wompi PSE
 
     @Test

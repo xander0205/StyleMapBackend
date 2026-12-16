@@ -103,6 +103,9 @@ public class AuthService {
         profiles.save(UserProfile.create(user.getId(), fullName, now));
         if (consent != null) {
             privacy.record(user.getId(), consent);
+            if (privacy.pilotEnabled()) {
+                privacy.record(user.getId(), consent, PrivacyConsentService.PILOT_TERMS);
+            }
         }
         audit.record(new Entry(user.getId(), "USER_REGISTERED", "user_account", user.getId(), null, null,
                 Outcome.SUCCESS, null, null));

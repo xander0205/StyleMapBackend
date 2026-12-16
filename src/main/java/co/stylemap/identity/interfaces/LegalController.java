@@ -4,6 +4,7 @@ import co.stylemap.identity.application.PrivacyConsentService;
 import co.stylemap.identity.application.PrivacyConsentService.Consent;
 import co.stylemap.identity.application.PrivacyConsentService.ConsentStatus;
 import co.stylemap.identity.application.PrivacyConsentService.LegalInfo;
+import co.stylemap.identity.application.PrivacyConsentService.LegalStatus;
 import co.stylemap.shared.security.ClientIp;
 import co.stylemap.shared.security.CurrentUser;
 import co.stylemap.shared.web.ApiException;
@@ -55,5 +56,40 @@ public class LegalController {
         }
         privacy.record(CurrentUser.id(), Consent.of(clientType, ClientIp.of(http)));
         return privacy.status(CurrentUser.id());
+    }
+
+    public record AcceptAllRequest(Boolean acceptPrivacyPolicy, Boolean acceptPilotTerms) {
+    }
+
+    @GetMapping("/me/legal-consents")
+    @Operation(summary = "Mis aceptaciones: politica de datos y terminos de la prueba piloto", operationId = "myLegalConsents")
+    public LegalStatus legalStatus() {
+        return privacy.legalStatus(CurrentUser.id());
+    }
+
+    @PostMapping("/me/legal-consents")
+    @Operation(summary = "Aceptar los documentos pendientes (cuentas anteriores o nueva version)", operationId = "acceptLegal")
+    public LegalStatus acceptLegal(@RequestBody AcceptAllRequest req, HttpServletRequest http,
+            @RequestHeader(value = "X-Client-Type", required = false) String clientType) {
+        LegalStatus current = privacy.legalStatus(CurrentUser.id());
+        boolean privacyOk = current.privacy().upToDate() || (req != null && Boolean.TRUE.equals(req.acceptPrivacyPolicy()));
+        boolean pilotOk = current.pilotTerms() == null || current.pilotTerms().upToDate()
+                || (req != null && Boolean.TRUE.equals(req.acceptPilotTerms()));
+        if (!privacyOk) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "PRIVACY_CONSENT_REQUIRED",
+                    "Debes aceptar la política de tratamiento de datos.");
+        }
+        if (!pilotOk) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "PILOT_TERMS_REQUIRED",
+                    "Debes aceptar los términos de la prueba piloto.");
+        }
+        Consent consent = Consent.of(clientType, ClientIp.of(http));
+        if (!current.privacy().upToDate()) {
+            privacy.record(CurrentUser.id(), consent, PrivacyConsentService.PRIVACY);
+        }
+        if (current.pilotTerms() != null && !current.pilotTerms().upToDate()) {
+            privacy.record(CurrentUser.id(), consent, PrivacyConsentService.PILOT_TERMS);
+        }
+        return privacy.legalStatus(CurrentUser.id());
     }
 }

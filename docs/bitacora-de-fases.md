@@ -1001,3 +1001,32 @@ Ingresar; deben llevar directo al registro.
 - **App (IMPLEMENTADO)**: `/registro` y `/cuenta?modo=registro` abren Mi cuenta en «Crear cuenta»; Empezar sin sesión
   ofrece «Crear cuenta».
 - Pruebas: web 60/60 y build OK; app `tsc` y expo-doctor 20/20.
+
+## Prueba piloto de 60 días: términos aparte, re-aceptación y reportes de fallas (2026-12-16)
+Pedido de Alexander: abrir una etapa de prueba piloto de 60 días; que quien se registre sepa y acepte que es una prueba
+piloto, aparte de la autorización de datos; y que cualquier cliente, profesional o negocio pueda compartir su experiencia
+o reportar fallas por los canales oficiales, incluida una opción dentro de la web y la app que la plataforma revise.
+Aviso dado: ningún texto garantiza cero riesgo legal. Los términos limitan la responsabilidad sin renunciar a derechos
+irrenunciables (Ley 1480 de 2011, Ley 1581 de 2012) y deben pasar por revisión de un abogado antes de abrir a más gente.
+- **Backend (IMPLEMENTADO)**: migración V25 agrega `document` (`PRIVACY` | `PILOT_TERMS`) a `user_data_consent`; cada
+  aceptación guarda versión, fecha UTC, canal e IP y nunca se borra. Configuración `stylemap.legal.pilot.*`
+  (`PILOT_ENABLED` por defecto true, `PILOT_TERMS_VERSION` 2026-12-16, `PILOT_START_DATE` 2026-12-16, `PILOT_DAYS` 60;
+  fin calculado 2027-02-14). `POST /auth/register` exige `acceptPilotTerms: true` mientras el piloto esté activo
+  (400 `PILOT_TERMS_REQUIRED`). `GET /public/legal` incluye `pilot`. Nuevos `GET/POST /me/legal-consents` (estado de
+  ambos documentos y aceptación de lo pendiente, sin duplicar filas). Cambiar `PILOT_TERMS_VERSION` obliga a todos a
+  aceptar de nuevo.
+- **Comentarios y fallas (IMPLEMENTADO)**: migración V26 `feedback_report` (tipo BUG/SUGGESTION/EXPERIENCE/OTHER,
+  mensaje, página, canal, versión de la app, estado OPEN/IN_REVIEW/FIXED/DISMISSED, nota de la plataforma).
+  `POST/GET /me/feedback` (máximo 20 por día, 429 `TOO_MANY_FEEDBACK`); `GET /platform/feedback?status=` y
+  `PUT /platform/feedback/{id}` solo con PLATFORM_ADMIN (los demás reciben 404). Módulo `co.stylemap.feedback`.
+- **Web (IMPLEMENTADO)**: página `/prueba-piloto` (borrador para revisión legal: gratuidad, pagos de prueba, fallas
+  y cambios, posible pérdida de datos de prueba, canales de reporte, límite de responsabilidad, terminación, aceptación
+  y SIC); segunda casilla sin marcar en el registro; aviso «Antes de seguir» para cuentas con algo pendiente (o
+  «Salir»); franja «Prueba piloto» arriba con enlaces a los términos y a reportar; `/comentarios` para enviar y ver el
+  estado; Plataforma › «Comentarios y fallas» para marcar en revisión, corregido o cerrado con nota.
+- **App (IMPLEMENTADO)**: casilla del piloto en Crear cuenta, el mismo aviso de aceptación (modal), franja «Prueba
+  piloto» en cada pantalla, «Reportar una falla o sugerencia» en Mi cuenta (`/comentarios`, envía la versión de la
+  app). La bandeja de la plataforma es solo web (PARCIAL).
+- Pruebas: backend `PreproductionIntegrationTests.pilotTermsAreAcceptedApartAndOlderAccountsMustAcceptThem` y
+  `FeedbackIntegrationTests`; web `register.spec.ts` (piloto) y `feedback-page.spec.ts`; app `tsc` y
+  `expo export --platform android`.

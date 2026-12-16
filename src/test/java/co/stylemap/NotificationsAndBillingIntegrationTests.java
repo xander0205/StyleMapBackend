@@ -228,7 +228,7 @@ class NotificationsAndBillingIntegrationTests {
             // Registro con un correo existente: el aviso de seguridad siempre se envia (anti-enumeracion: la API responde igual).
             mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/auth/register")
                     .contentType("application/json")
-                    .content("{\"email\":\"%s\",\"password\":\"%s\",\"fullName\":\"X\",\"acceptPrivacyPolicy\":true}".formatted(customerEmail, Api.PASSWORD)));
+                    .content("{\"email\":\"%s\",\"password\":\"%s\",\"fullName\":\"X\",\"acceptPrivacyPolicy\":true,\"acceptPilotTerms\":true}".formatted(customerEmail, Api.PASSWORD)));
             drain();
             assertThat(mailsTo(customerEmail, "Intento de registro")).isEqualTo(1);
         }

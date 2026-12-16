@@ -122,6 +122,13 @@ stylemap:
     controller-name: ${PRIVACY_CONTROLLER_NAME:StyleMap}
     controller-id: ${PRIVACY_CONTROLLER_ID:}
     contact-email: ${PRIVACY_CONTACT_EMAIL:privacidad@stylemap.local}
+    # Prueba piloto: terminos aparte de la politica de datos, con su propia aceptacion obligatoria al registrarse y
+    # re-aceptacion de las cuentas que no tengan la version vigente. enabled=false al terminar el piloto.
+    pilot:
+      enabled: ${PILOT_ENABLED:true}
+      terms-version: ${PILOT_TERMS_VERSION:2026-12-16}
+      start-date: ${PILOT_START_DATE:2026-12-16}
+      days: ${PILOT_DAYS:60}
   # Pasarela: simulated (banco simulado local) o wompi (sandbox o produccion segun llaves). Solo se cobra el plan.
   payments:
     provider: ${PAYMENTS_PROVIDER:simulated}
