@@ -911,3 +911,14 @@ pagos PSE con Wompi sandbox; push con Expo Push Service. Guía: `StyleMapBackend
 - Web: 49/49 y build OK (nuevas: `register.spec.ts`, `payment-result.spec.ts` y el caso Wompi de `plan-checkout.spec.ts`).
 - App: `tsc` sin errores, `expo-doctor` 20/20 y `expo export --platform android` OK.
 - Imágenes de backend y web construidas para `linux/arm64` con `docker buildx` (emulación) sin errores.
+
+**Puesta en marcha (2026-12-15)**
+- Publicado en `https://stylemap.inserticsas.com` (Oracle Cloud A1 ARM64, Bogotá; DNS en Cloudflare "solo DNS";
+  certificado de Let's Encrypt). Correo por Brevo y PSE con Wompi sandbox activos.
+- Corregido: el `HEALTHCHECK` de la imagen y la prueba de humo de `deploy.sh` miraban el puerto 8080, pero en
+  producción `/actuator` está en `MANAGEMENT_PORT` (8081); y la prueba de humo fallaba por `grep -q` con `pipefail`.
+- Corregido: con Wompi el evento de pago aprobado puede llegar antes de que el pago quede guardado (el banco de prueba
+  aprueba en segundos) y se perdía. Nuevo job cada minuto (`reconcilePending`) que consulta a Wompi los pagos PSE
+  pendientes de más de 1 minuto y aplica la respuesta final; el webhook deja una línea en el log por evento.
+- Prueba de punta a punta en el ambiente publicado con una cuenta y un negocio de prueba: aprobado, rechazado y
+  webhook con firma válida.
