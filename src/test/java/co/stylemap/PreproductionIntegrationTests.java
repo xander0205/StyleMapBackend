@@ -82,6 +82,7 @@ class PreproductionIntegrationTests {
     @Autowired LoginRateLimiter limiter;
     @Autowired JdbcClient jdbc;
     @Autowired NotificationWorker worker;
+    @Autowired co.stylemap.payments.application.PaymentService payments;
     Api api;
 
     @BeforeEach
@@ -245,6 +246,28 @@ class PreproductionIntegrationTests {
         String other = api.userToken("otro");
         api.post(other, "/api/v1/payments/{id}/check", "", paymentId).andExpect(status().isNotFound());
         api.get(pro, "/api/v1/me/professional-billing").andExpect(jsonPath("$.plan.code").value("PRO_FREE"));
+    }
+
+    @Test
+    void anEventThatArrivesBeforeThePaymentIsSavedIsRecoveredByTheReconciliationJob() throws Exception {
+        String pro = professional();
+        String paymentId = Api.json(api.postIdem(pro, UUID.randomUUID().toString(), "/api/v1/me/professional-subscription",
+                plan(true, "3001234567")).andExpect(status().isOk()), "$.payment.id");
+        String txId = Api.json(api.get(pro, "/api/v1/payments/{id}", paymentId), "$.providerRef");
+
+        // El evento de Wompi se perdio (llego antes de guardar el pago) y el pagador no volvio a la pagina de resultado.
+        txStatus.put(txId, "APPROVED");
+        api.get(pro, "/api/v1/payments/{id}", paymentId).andExpect(jsonPath("$.status").value("PENDING"));
+
+        // Los pagos mas recientes que la edad minima no se consultan todavia.
+        assertThat(payments.reconcilePending(java.time.Duration.ofHours(1), java.time.Duration.ofHours(2))).isZero();
+        api.get(pro, "/api/v1/payments/{id}", paymentId).andExpect(jsonPath("$.status").value("PENDING"));
+
+        assertThat(payments.reconcilePending(java.time.Duration.ZERO, java.time.Duration.ofHours(1))).isGreaterThanOrEqualTo(1);
+        api.get(pro, "/api/v1/payments/{id}", paymentId).andExpect(jsonPath("$.status").value("APPROVED"));
+        api.get(pro, "/api/v1/me/professional-billing").andExpect(jsonPath("$.plan.code").value("PRO_BASIC"));
+        // Idempotente: una segunda pasada no cambia nada.
+        assertThat(payments.reconcilePending(java.time.Duration.ZERO, java.time.Duration.ofHours(1))).isZero();
     }
 
     // ------------------------------------------------------------------ apoyo

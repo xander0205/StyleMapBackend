@@ -76,6 +76,19 @@ public class NotificationJobs {
         }
     }
 
+    /** Respaldo del webhook: aplica la respuesta final del proveedor a pagos PSE pendientes de hace mas de 1 minuto. */
+    @Scheduled(fixedDelayString = "PT1M", initialDelayString = "PT75S")
+    public void reconcilePendingPayments() {
+        try {
+            int n = payments.reconcilePending(Duration.ofMinutes(1), pendingPaymentTtl);
+            if (n > 0) {
+                log.info("Pagos PSE confirmados consultando al proveedor: {}", n);
+            }
+        } catch (RuntimeException e) {
+            log.warn("No se pudo consultar el estado de pagos pendientes: {}", e.getMessage());
+        }
+    }
+
     /** Pagos PSE sin confirmacion del banco: vencen y se avisa al pagador. */
     @Scheduled(fixedDelayString = "PT5M", initialDelayString = "PT90S")
     public void expirePendingPayments() {

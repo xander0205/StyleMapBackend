@@ -366,6 +366,37 @@ public class PaymentService {
     }
 
     /**
+     * Respaldo del webhook para pagos PSE pendientes con un proveedor real: consulta su estado y aplica las respuestas
+     * finales. Cubre el evento que llega antes de que el pago quede guardado (el banco de prueba aprueba en segundos) y
+     * el pagador que no vuelve a la pagina de resultado. Solo mira pagos con al menos {@code minAge} de creados y aun
+     * dentro de {@code maxAge}; los mas viejos los resuelve {@link #expirePending}. Idempotente.
+     */
+    @Transactional
+    public int reconcilePending(Duration minAge, Duration maxAge) {
+        if (gateway.simulatedBank()) {
+            return 0;
+        }
+        List<String> refs = jdbc.sql("""
+                select provider_ref from payment where status = 'PENDING' and provider = :p and provider_ref is not null
+                  and created_at <= :newest and created_at > :oldest order by created_at limit 50
+                """).param("p", gateway.provider()).param("newest", now().minus(minAge)).param("oldest", now().minus(maxAge))
+                .query(String.class).list();
+        int settled = 0;
+        for (String ref : refs) {
+            Optional<PaymentGateway.ProviderStatus> s;
+            try {
+                s = gateway.status(ref);
+            } catch (RuntimeException e) {
+                continue; // proveedor caido: se reintenta en la siguiente pasada
+            }
+            if (s.isPresent() && s.get().isFinal() && applyProviderStatus(s.get()).isPresent()) {
+                settled++;
+            }
+        }
+        return settled;
+    }
+
+    /**
      * Pagos PSE que nunca se confirmaron: pasan a EXPIRED y se avisa al pagador. Idempotente. Con un proveedor real
      * primero se consulta su estado: si ya tiene respuesta final se aplica esa en vez de vencerlo.
      */
