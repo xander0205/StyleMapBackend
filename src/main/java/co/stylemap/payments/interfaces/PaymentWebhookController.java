@@ -41,6 +41,7 @@ public class PaymentWebhookController {
             return ResponseEntity.notFound().build();
         }
         return gateway.parseEvent(body, checksum).map(status -> {
+            log.info("Evento de pagos recibido: proveedor={}, transaccion={}, estado={}", provider, status.providerRef(), status.status());
             payments.applyProviderStatus(status);
             return ResponseEntity.ok().<Void>build();
         }).orElseGet(() -> {
