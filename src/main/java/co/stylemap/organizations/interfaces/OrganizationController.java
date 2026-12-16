@@ -65,7 +65,9 @@ public class OrganizationController {
     }
 
     public record UpdateBranchRequest(@Size(max = 150) String name, Boolean appointmentsEnabled, Boolean queueEnabled,
-            Boolean onlineBookingEnabled, @Size(max = 60) String slug) {
+            Boolean onlineBookingEnabled, @Size(max = 60) String slug, @Size(max = 250) String addressLine,
+            @Size(max = 100) String city, @Size(max = 80) String cityId, @Size(max = 30) String phone,
+            java.math.BigDecimal latitude, java.math.BigDecimal longitude, Boolean clearLocation) {
     }
 
     public record StaffRequest(@NotBlank @Email String email, @NotNull Role role) {
@@ -184,7 +186,8 @@ public class OrganizationController {
             throw new ApiException(HttpStatus.PRECONDITION_FAILED, "VERSION_CONFLICT", "Version no valida.");
         }
         BranchView b = service.updateBranch(CurrentUser.id(), id, version, new BranchChanges(req.name(),
-                req.appointmentsEnabled(), req.queueEnabled(), req.onlineBookingEnabled(), req.slug()));
+                req.appointmentsEnabled(), req.queueEnabled(), req.onlineBookingEnabled(), req.slug(), req.addressLine(),
+                req.city(), req.cityId(), req.phone(), req.latitude(), req.longitude(), req.clearLocation()));
         return ResponseEntity.ok().eTag(Long.toString(b.version())).body(b);
     }
 

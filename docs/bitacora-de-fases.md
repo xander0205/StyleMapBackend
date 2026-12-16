@@ -944,3 +944,29 @@ pagos PSE con Wompi sandbox; push con Expo Push Service. Guía: `StyleMapBackend
   app (App Links de Android) queda para cuando exista la app publicada.
 - Pruebas: backend con `BranchShortLinksIntegrationTests` (generación, colisión, resolución pública, edición validada
   y acceso cruzado); web con `branch-qr.spec.ts`; app con `tsc`, `expo-doctor` y `expo export --platform android`.
+
+**Editar y cerrar sedes (2026-12-16)**
+- El negocio edita su sede desde Mis negocios › Perfil › Sedes › «Editar»: nombre, dirección, ciudad, teléfono o
+  WhatsApp, ubicación en el mapa (latitud y longitud), cita con hora, fila y reservas en línea. Mismas validaciones
+  que al crearla (`ADDRESS_REQUIRED`, `CITY_REQUIRED`, `INVALID_PHONE`, `INVALID_LOCATION`). El horario sigue en
+  Agenda y el enlace corto en «Mi QR». La sede no tiene fotos propias todavía (se usa el logo del negocio).
+- Estados de la sede (migración V24): **Abierta**, **Cerrada temporalmente** (fecha de reapertura y motivo opcionales)
+  y **Cerrada definitivamente**. Una sede no abierta no sale en Explorar ni en búsquedas, no recibe reservas ni turnos
+  de fila y las agendas de sus profesionales no ofrecen franjas en ella. Su ficha (`/sede/<id>`) y su enlace corto
+  (`/s/<enlace>`) muestran «Cerrada temporalmente, reabre el …» o «Esta sede ya no está disponible»; el enlace queda
+  reservado.
+- Antes de cerrar se muestran las citas futuras y los turnos activos de la sede y se pide confirmación. Las citas y
+  turnos **no se cancelan solos**; el negocio puede avisar a esos clientes (bandeja, correo y push según sus
+  preferencias; un aviso por cliente y por cierre). Cerrar definitivamente pide escribir el nombre de la sede y
+  conserva el historial; solo Plataforma la reabre (Plataforma › Sedes cerradas). Reabrir una sede cerrada
+  temporalmente es un clic y vuelve a contar en el límite de sedes del plan.
+- Al llegar la fecha de reapertura la sede **no se abre sola**: un job cada hora le recuerda al dueño y a los
+  administradores (`BRANCH_REOPEN_DUE`).
+- API: `PATCH /branches/{id}` (campos nuevos), `GET /branches/{id}/closure-impact`, `POST /branches/{id}/close`,
+  `POST /branches/{id}/reopen`, `POST /branches/{id}/closure-notice`, `GET /platform/branches/closed`; la ficha pública
+  devuelve `status`, `reopensOn`, `closureReason` y `phone`. Cerrar, reabrir y avisar exigen administrar el negocio.
+- App: «Mis sedes» en Mi cuenta (cuentas de negocio) para editar los datos básicos, cerrar, reabrir y avisar; la ficha
+  de la sede muestra el aviso de cierre y el teléfono.
+- Pruebas: backend con `BookingIntegrationTests.BranchClosure` (reservas y franjas bloqueadas, citas intactas, aviso
+  sin duplicados, reapertura, cierre definitivo solo reabierto por Plataforma, recordatorio sin reapertura automática,
+  edición validada y acceso cruzado); web con `branch-editor.spec.ts`.

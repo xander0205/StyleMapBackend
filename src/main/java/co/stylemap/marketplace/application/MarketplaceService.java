@@ -67,7 +67,9 @@ public class MarketplaceService {
 
     public record BranchDetail(UUID id, UUID businessId, String businessName, String name, String addressLine, String city,
             BigDecimal latitude, BigDecimal longitude, String timezone, boolean appointmentsEnabled, boolean queueEnabled,
-            Summary rating, List<TeamMember> team, String cityId, String department, String logoUrl) {
+            Summary rating, List<TeamMember> team, String cityId, String department, String logoUrl,
+            /** ACTIVE, TEMPORARILY_CLOSED o CLOSED: cerrada no recibe reservas ni turnos (la ficha muestra el aviso). */
+            String status, java.time.LocalDate reopensOn, String closureReason, String phone) {
     }
 
     public record ProfessionalOverview(UUID userId, ProfessionalReputation reputation, List<Place> places,
@@ -240,13 +242,16 @@ public class MarketplaceService {
     public BranchDetail branch(UUID branchId) {
         Object[] b = jdbc.sql("""
                 select br.id, b.id, b.name, br.name, br.address_line, br.city, br.latitude, br.longitude, br.timezone,
-                       br.appointments_enabled, br.queue_enabled, br.city_id, ci.department, b.logo_image_id
+                       br.appointments_enabled, br.queue_enabled, br.city_id, ci.department, b.logo_image_id,
+                       br.status, br.reopens_on, br.closure_reason, br.phone
                 from branch br join business b on b.id = br.business_id left join city ci on ci.id = br.city_id
-                where br.id = :id and br.status = 'ACTIVE' and b.status = 'ACTIVE'
+                where br.id = :id and b.status = 'ACTIVE'
                 """).param("id", branchId).query((rs, i) -> new Object[] {rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
                 rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6), rs.getBigDecimal(7), rs.getBigDecimal(8),
                 rs.getString(9), rs.getBoolean(10), rs.getBoolean(11), rs.getString(12), rs.getString(13),
-                rs.getObject(14, UUID.class)}).optional().orElseThrow(NotFound::resource);
+                rs.getObject(14, UUID.class), rs.getString(15), rs.getObject(16, java.time.LocalDate.class), rs.getString(17),
+                rs.getString(18)}).optional().orElseThrow(NotFound::resource);
+        boolean open = "ACTIVE".equals(b[14]);
         UUID ctx = jdbc.sql("select id from operating_context where type = 'BUSINESS_BRANCH' and branch_id = :b")
                 .param("b", branchId).query(UUID.class).single();
         List<TeamMember> team = jdbc.sql("""
@@ -262,9 +267,13 @@ public class MarketplaceService {
                 .map(r -> new TeamMember((UUID) r[0], (String) r[1], (Boolean) r[2], contextRating((UUID) r[0], ctx),
                         ImageStore.url((UUID) r[3])))
                 .toList();
+        if (!open) {
+            team = List.of(); // cerrada: solo el aviso, sin invitar a reservar con el equipo
+        }
         return new BranchDetail((UUID) b[0], (UUID) b[1], (String) b[2], (String) b[3], (String) b[4], (String) b[5],
                 (BigDecimal) b[6], (BigDecimal) b[7], (String) b[8], (Boolean) b[9], (Boolean) b[10],
-                reviews.branchSummary(branchId), team, (String) b[11], (String) b[12], ImageStore.url((UUID) b[13]));
+                reviews.branchSummary(branchId), team, (String) b[11], (String) b[12], ImageStore.url((UUID) b[13]),
+                (String) b[14], (java.time.LocalDate) b[15], (String) b[16], open ? (String) b[17] : null);
     }
 
     /** Reputacion y lugares de atencion del profesional. Solo si publico su perfil. */

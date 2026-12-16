@@ -155,6 +155,10 @@ notificaciones salen por un outbox transaccional con un worker idempotente. Más
   en PNG e imprime un afiche carta o media carta. La app los muestra y comparte (Mi cuenta para negocios, inicio del
   profesional para su perfil público) y abre `stylemap://s/<enlace>`. Banner «Descarga la app» solo en Android y solo
   si `PUBLIC_ANDROID_APP_URL` tiene valor.
+- **Editar y cerrar sedes:** el negocio edita los datos de la sede (web y app) y la cierra temporal (con fecha de
+  reapertura opcional) o definitivamente (V24). Cerrada no sale en Explorar ni recibe reservas o turnos, y su ficha y su
+  enlace corto muestran el aviso. Las citas ya tomadas nunca se cancelan solas: se muestran antes de cerrar y el
+  negocio puede avisar a esos clientes. La reapertura programada solo se recuerda; la definitiva la hace Plataforma.
 
 ## 4. Cómo correrlo y probarlo
 - Levantar: `C:\StyleMap\up.ps1`. Web en http://localhost:4280 y correos en http://localhost:8025.

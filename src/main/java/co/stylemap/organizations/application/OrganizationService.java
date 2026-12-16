@@ -44,8 +44,18 @@ public class OrganizationService {
             Boolean appointmentsEnabled, Boolean queueEnabled) {
     }
 
+    /**
+     * Cambios a la sede: lo que llega en null no cambia. phone "" lo borra. latitude y longitude van juntos; ambos ""
+     * (clearLocation) quitan la ubicacion del mapa.
+     */
     public record BranchChanges(String name, Boolean appointmentsEnabled, Boolean queueEnabled,
-            Boolean onlineBookingEnabled, String slug) {
+            Boolean onlineBookingEnabled, String slug, String addressLine, String city, String cityId, String phone,
+            java.math.BigDecimal latitude, java.math.BigDecimal longitude, Boolean clearLocation) {
+
+        public BranchChanges(String name, Boolean appointmentsEnabled, Boolean queueEnabled, Boolean onlineBookingEnabled,
+                String slug) {
+            this(name, appointmentsEnabled, queueEnabled, onlineBookingEnabled, slug, null, null, null, null, null, null, null);
+        }
     }
 
     private final JdbcClient jdbc;
@@ -238,13 +248,40 @@ public class OrganizationService {
         }
         String slug = c.slug() == null || c.slug().isBlank() || c.slug().trim().equalsIgnoreCase(cur.slug())
                 ? cur.slug() : BranchSlugs.validate(jdbc, c.slug(), branchId);
+        String name = c.name() != null && !c.name().isBlank() ? c.name().trim() : cur.name();
+        String address = cur.addressLine();
+        if (c.addressLine() != null) {
+            if (c.addressLine().isBlank()) {
+                throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "ADDRESS_REQUIRED", "Indica la direccion de la sede.");
+            }
+            address = c.addressLine().trim();
+        }
+        String[] city = c.cityId() != null || c.city() != null ? resolveCity(c.cityId(), c.city())
+                : new String[] {cur.city(), cur.cityId()};
+        String phone = c.phone() == null ? cur.phone() : BranchPhone.normalize(c.phone());
+        java.math.BigDecimal lat = cur.latitude();
+        java.math.BigDecimal lng = cur.longitude();
+        if (Boolean.TRUE.equals(c.clearLocation())) {
+            lat = null;
+            lng = null;
+        } else if (c.latitude() != null || c.longitude() != null) {
+            if (c.latitude() == null || c.longitude() == null || c.latitude().abs().compareTo(java.math.BigDecimal.valueOf(90)) > 0
+                    || c.longitude().abs().compareTo(java.math.BigDecimal.valueOf(180)) > 0) {
+                throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "INVALID_LOCATION",
+                        "La ubicacion debe tener latitud (-90 a 90) y longitud (-180 a 180).");
+            }
+            lat = c.latitude().setScale(6, java.math.RoundingMode.HALF_UP);
+            lng = c.longitude().setScale(6, java.math.RoundingMode.HALF_UP);
+        }
         int updated = jdbc.sql("""
                 update branch set name = :name, appointments_enabled = :appt, queue_enabled = :queue,
-                       online_booking_enabled = :online, slug = :slug, version = version + 1
+                       online_booking_enabled = :online, slug = :slug, address_line = :address, city = :city,
+                       city_id = :cityId, phone = :phone, latitude = :lat, longitude = :lng, version = version + 1
                 where id = :id and version = :version
                 """)
-                .param("slug", slug)
-                .param("name", c.name() != null && !c.name().isBlank() ? c.name().trim() : cur.name())
+                .param("slug", slug).param("address", address).param("city", city[0]).param("cityId", city[1])
+                .param("phone", phone).param("lat", lat).param("lng", lng)
+                .param("name", name)
                 .param("appt", appt).param("queue", queue)
                 .param("online", c.onlineBookingEnabled() != null ? c.onlineBookingEnabled() : cur.onlineBookingEnabled())
                 .param("id", branchId).param("version", expectedVersion).update();
@@ -252,14 +289,33 @@ public class OrganizationService {
             throw new ApiException(HttpStatus.PRECONDITION_FAILED, "VERSION_CONFLICT",
                     "La sede fue modificada por otra persona. Recarga e intenta de nuevo.");
         }
+        if (!name.equals(cur.name())) {
+            // El nombre visible del contexto de agenda acompana al de la sede.
+            jdbc.sql("""
+                    update operating_context set display_name = (select b.name from business b where b.id = :biz) || ' - ' || :name
+                    where id = :ctx
+                    """).param("biz", row.businessId()).param("name", name).param("ctx", cur.operatingContextId()).update();
+        }
         BranchView after = branch(branchId).view();
+        Map<String, Object> detail = new java.util.LinkedHashMap<>();
+        detail.put("appointmentsEnabled", appt);
+        detail.put("queueEnabled", queue);
+        detail.put("onlineBookingEnabled", after.onlineBookingEnabled());
+        detail.put("slug", after.slug());
+        detail.put("name", after.name());
+        detail.put("addressLine", after.addressLine());
+        detail.put("city", after.city());
+        detail.put("location", after.latitude() != null);
+        detail.put("phone", after.phone() != null);
         audit.record(new Entry(actor, "BRANCH_UPDATED", "branch", branchId, row.tenantId(), after.operatingContextId(),
-                Outcome.SUCCESS, null, Map.of("appointmentsEnabled", appt, "queueEnabled", queue,
-                "onlineBookingEnabled", after.onlineBookingEnabled(), "slug", after.slug())));
+                Outcome.SUCCESS, null, detail));
         return after;
     }
 
-    /** Enlace corto publico: devuelve la sede activa (de un negocio activo) que usa ese slug. */
+    /**
+     * Enlace corto publico: la sede (de un negocio activo) que usa ese slug. Tambien si la sede esta cerrada: su ficha
+     * muestra el aviso de cierre y el enlace queda reservado.
+     */
     @Transactional(readOnly = true)
     public UUID branchBySlug(String slug) {
         String s = slug == null ? "" : slug.trim().toLowerCase(java.util.Locale.ROOT);
@@ -268,7 +324,7 @@ public class OrganizationService {
         }
         return jdbc.sql("""
                 select s.id from branch s join business b on b.id = s.business_id
-                where s.slug = :slug and s.status = 'ACTIVE' and b.status = 'ACTIVE'
+                where s.slug = :slug and b.status = 'ACTIVE'
                 """).param("slug", s).query(UUID.class).optional().orElseThrow(NotFound::resource);
     }
 
@@ -394,7 +450,8 @@ public class OrganizationService {
     private static final String BRANCH_SELECT = """
             select s.id, s.tenant_id, s.business_id, s.name, s.address_line, s.city, s.country_code, s.timezone,
                    s.appointments_enabled, s.queue_enabled, s.online_booking_enabled, s.status, c.id, s.version,
-                   s.city_id, ci.department, s.slug
+                   s.city_id, ci.department, s.slug, s.phone, s.latitude, s.longitude, s.reopens_on, s.closure_reason,
+                   s.closed_at
             from branch s join operating_context c on c.branch_id = s.id and c.type = 'BUSINESS_BRANCH'
             left join city ci on ci.id = s.city_id
             """;
@@ -404,6 +461,8 @@ public class OrganizationService {
         UUID businessId = rs.getObject(3, UUID.class);
         return new BranchRow(id, rs.getObject(2, UUID.class), businessId, new BranchView(id, businessId, rs.getString(4),
                 rs.getString(5), rs.getString(6), rs.getString(15), rs.getString(16), rs.getString(7), rs.getString(8), rs.getBoolean(9), rs.getBoolean(10),
-                rs.getBoolean(11), rs.getString(12), rs.getObject(13, UUID.class), rs.getLong(14), rs.getString(17)));
+                rs.getBoolean(11), rs.getString(12), rs.getObject(13, UUID.class), rs.getLong(14), rs.getString(17),
+                rs.getString(18), rs.getBigDecimal(19), rs.getBigDecimal(20), rs.getObject(21, java.time.LocalDate.class),
+                rs.getString(22), rs.getObject(23, java.time.OffsetDateTime.class)));
     }
 }

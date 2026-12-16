@@ -20,7 +20,9 @@ public final class OrganizationModels {
     public record BranchView(UUID id, UUID businessId, String name, String addressLine, String city, String cityId,
             String department, String countryCode,
             String timezone, boolean appointmentsEnabled, boolean queueEnabled, boolean onlineBookingEnabled,
-            String status, UUID operatingContextId, long version, String slug) {
+            String status, UUID operatingContextId, long version, String slug, String phone,
+            java.math.BigDecimal latitude, java.math.BigDecimal longitude, java.time.LocalDate reopensOn,
+            String closureReason, java.time.OffsetDateTime closedAt) {
     }
 
     /** Fila interna con la ubicacion jerarquica para autorizar. */

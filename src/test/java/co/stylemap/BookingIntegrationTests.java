@@ -53,6 +53,7 @@ class BookingIntegrationTests {
     @Autowired MockMvc mvc;
     @Autowired LoginRateLimiter limiter;
     @Autowired JdbcClient jdbc;
+    @Autowired co.stylemap.organizations.application.BranchClosureService closures;
     Api api;
 
     final LocalDate monday = LocalDate.now(BOGOTA).with(TemporalAdjusters.next(DayOfWeek.MONDAY));
@@ -437,6 +438,107 @@ class BookingIntegrationTests {
             api.put(w.ownerA(), "/api/v1/appointments/{id}/items/{item}/professional",
                     "{\"professionalUserId\":\"%s\"}".formatted(w.betoId()), other, item2)
                     .andExpect(status().isConflict());
+        }
+    }
+
+    /** Fase 11: cerrar y reabrir una sede. Las citas tomadas no se cancelan solas; la sede deja de recibir reservas. */
+    @Nested
+    class BranchClosure {
+
+        @Test
+        void aTemporarilyClosedBranchStopsTakingBookingsButKeepsExistingOnesAndReopensInOneClick() throws Exception {
+            String appt = bookOk(w.customer(), body(w.branchA(), w.anaId(), at("09:00"), w.corte()));
+            api.get(w.ownerA(), "/api/v1/branches/{id}/closure-impact", w.branchA()).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.futureAppointments").value(1)).andExpect(jsonPath("$.customers").value(1));
+            // Otro negocio no ve ni cierra esta sede.
+            api.post(w.ownerB(), "/api/v1/branches/{id}/close", "{\"permanent\":false}", w.branchA()).andExpect(status().isNotFound());
+            api.post(w.ownerA(), "/api/v1/branches/{id}/close", "{\"permanent\":false,\"reopensOn\":\"%s\",\"reason\":\"Remodelación\"}"
+                    .formatted(monday.plusDays(14)), w.branchA())
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.branch.status").value("TEMPORARILY_CLOSED"))
+                    .andExpect(jsonPath("$.impact.futureAppointments").value(1));
+
+            // Sin franjas ni reservas nuevas (tampoco para las agendas de sus profesionales en esa sede).
+            mvc.perform(get("/api/v1/public/branches/{b}/availability", w.branchA()).param("serviceId", w.corte())
+                    .param("date", monday.toString())).andExpect(status().isNotFound());
+            book(w.customer2(), body(w.branchA(), w.betoId(), at("10:00"), w.corte())).andExpect(status().isNotFound());
+            // La ficha publica muestra el aviso en vez de error, y no sale en Explorar.
+            mvc.perform(get("/api/v1/public/branches/{b}", w.branchA())).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("TEMPORARILY_CLOSED"))
+                    .andExpect(jsonPath("$.reopensOn").value(monday.plusDays(14).toString()))
+                    .andExpect(jsonPath("$.closureReason").value("Remodelación"));
+            String slug = Api.json(api.get(w.ownerA(), "/api/v1/branches/{id}", w.branchA()), "$.slug");
+            mvc.perform(get("/api/v1/public/branch-links/{s}", slug)).andExpect(jsonPath("$.branchId").value(w.branchA()));
+            String found = mvc.perform(get("/api/v1/public/search/branches").param("q", "Sede A"))
+                    .andReturn().getResponse().getContentAsString();
+            assertThat(found).doesNotContain(w.branchA());
+
+            // La cita sigue confirmada: nunca se cancela automaticamente.
+            api.get(w.customer(), "/api/v1/appointments/{id}", appt).andExpect(jsonPath("$.status").value("CONFIRMED"));
+            // Aviso a los clientes: uno por cliente aunque el negocio repita el envio.
+            api.post(w.ownerA(), "/api/v1/branches/{id}/closure-notice", "{\"message\":\"Te esperamos en la Sede B\"}", w.branchA())
+                    .andExpect(jsonPath("$.notified").value(1));
+            api.post(w.ownerA(), "/api/v1/branches/{id}/closure-notice", "{}", w.branchA()).andExpect(jsonPath("$.notified").value(1));
+            assertThat(jdbc.sql("select count(*) from outbox_event where aggregate_id = :b and event_type = 'BRANCH_CLOSURE_NOTICE'")
+                    .param("b", w.branchA()).query(Integer.class).single()).isEqualTo(1);
+
+            api.post(w.ownerA(), "/api/v1/branches/{id}/reopen", "", w.branchA()).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("ACTIVE")).andExpect(jsonPath("$.reopensOn").isEmpty());
+            assertThat(slots(w.branchA(), w.corte(), w.betoId())).contains(t("10:00"));
+        }
+
+        @Test
+        void closingForGoodNeedsTheBranchNameAndOnlyThePlatformCanReopen() throws Exception {
+            api.post(w.ownerA(), "/api/v1/branches/{id}/close", "{\"permanent\":true,\"confirmation\":\"otra\"}", w.branchA())
+                    .andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.code").value("CLOSURE_CONFIRMATION_REQUIRED"));
+            api.post(w.ownerA(), "/api/v1/branches/{id}/close", "{\"permanent\":true,\"confirmation\":\"sede a\"}", w.branchA())
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.branch.status").value("CLOSED"));
+            mvc.perform(get("/api/v1/public/branches/{b}", w.branchA())).andExpect(jsonPath("$.status").value("CLOSED"))
+                    .andExpect(jsonPath("$.team", hasSize(0)));
+            api.post(w.ownerA(), "/api/v1/branches/{id}/reopen", "", w.branchA()).andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("BRANCH_CLOSED_PERMANENTLY"));
+            api.post(w.ownerB(), "/api/v1/branches/{id}/reopen", "", w.branchA()).andExpect(status().isNotFound());
+            // El historial se conserva: la sede sigue en el panel del negocio.
+            api.get(w.ownerA(), "/api/v1/branches/{id}", w.branchA()).andExpect(jsonPath("$.status").value("CLOSED"));
+            // Plataforma la ve en su lista y la reabre.
+            String admin = api.userToken("plataforma");
+            jdbc.sql("insert into user_role_assignment (id, user_id, role_code, scope_type) values (:id, :u, 'PLATFORM_ADMIN', 'PLATFORM')")
+                    .param("id", UUID.randomUUID()).param("u", UUID.fromString(Api.json(api.get(admin, "/api/v1/me"), "$.id"))).update();
+            assertThat(api.get(admin, "/api/v1/platform/branches/closed").andReturn().getResponse().getContentAsString())
+                    .contains(w.branchA());
+            api.post(admin, "/api/v1/branches/{id}/reopen", "", w.branchA()).andExpect(jsonPath("$.status").value("ACTIVE"));
+        }
+
+        @Test
+        void theReopeningDateOnlyRemindsTheBusinessItNeverReopensByItself() throws Exception {
+            api.post(w.ownerA(), "/api/v1/branches/{id}/close", "{\"permanent\":false,\"reopensOn\":\"%s\"}"
+                    .formatted(LocalDate.now(BOGOTA).plusDays(1)), w.branchA()).andExpect(status().isOk());
+            api.post(w.ownerA(), "/api/v1/branches/{id}/close", "{\"permanent\":false,\"reopensOn\":\"%s\"}"
+                    .formatted(LocalDate.now(BOGOTA)), w.branchA()).andExpect(jsonPath("$.code").value("INVALID_REOPEN_DATE"));
+            jdbc.sql("update branch set reopens_on = current_date - 1 where id = cast(:b as uuid)").param("b", w.branchA()).update();
+            closures.remindDueReopenings();
+            closures.remindDueReopenings();
+            assertThat(jdbc.sql("select count(*) from outbox_event where aggregate_id = :b and event_type = 'BRANCH_REOPEN_DUE'")
+                    .param("b", w.branchA()).query(Integer.class).single()).isEqualTo(1);
+            api.get(w.ownerA(), "/api/v1/branches/{id}", w.branchA()).andExpect(jsonPath("$.status").value("TEMPORARILY_CLOSED"));
+        }
+
+        @Test
+        void theBusinessEditsItsBranchWithTheSameRulesAsWhenCreatingIt() throws Exception {
+            api.patch(w.ownerA(), "/api/v1/branches/{id}", "0", """
+                    {"name":"Sede A Norte","addressLine":"Cra 15 # 93-20","city":"Medellín","phone":"+57 300 123 4567",
+                     "latitude":4.676,"longitude":-74.048}""", w.branchA())
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("Sede A Norte"))
+                    .andExpect(jsonPath("$.addressLine").value("Cra 15 # 93-20")).andExpect(jsonPath("$.phone").value("+573001234567"))
+                    .andExpect(jsonPath("$.latitude").value(4.676));
+            mvc.perform(get("/api/v1/public/branches/{b}", w.branchA())).andExpect(jsonPath("$.name").value("Sede A Norte"))
+                    .andExpect(jsonPath("$.phone").value("+573001234567"));
+            api.patch(w.ownerA(), "/api/v1/branches/{id}", "1", "{\"addressLine\":\" \"}", w.branchA())
+                    .andExpect(jsonPath("$.code").value("ADDRESS_REQUIRED"));
+            api.patch(w.ownerA(), "/api/v1/branches/{id}", "1", "{\"phone\":\"12ab\"}", w.branchA())
+                    .andExpect(jsonPath("$.code").value("INVALID_PHONE"));
+            api.patch(w.ownerA(), "/api/v1/branches/{id}", "1", "{\"latitude\":120,\"longitude\":1}", w.branchA())
+                    .andExpect(jsonPath("$.code").value("INVALID_LOCATION"));
+            api.patch(w.ownerB(), "/api/v1/branches/{id}", "1", "{\"name\":\"Robada\"}", w.branchA()).andExpect(status().isNotFound());
         }
     }
 }

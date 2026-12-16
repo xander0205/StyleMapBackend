@@ -62,6 +62,8 @@ class EventResolver {
             case "PAYMENT_APPROVED", "PAYMENT_DECLINED", "PAYMENT_EXPIRED", "REFUND_ISSUED" -> payment(e);
             case "SUBSCRIPTION_CHANGED", "SUBSCRIPTION_GRACE", "SUBSCRIPTION_DOWNGRADED" -> subscription(e);
             case "MANAGED_ACCOUNT_CREATED" -> managedAccount(e);
+            case "BRANCH_CLOSURE_NOTICE" -> branchClosure(e);
+            case "BRANCH_REOPEN_DUE" -> branchReopenDue(e);
             case "WORK_HISTORY_REQUESTED", "WORK_HISTORY_VERIFIED", "WORK_HISTORY_REJECTED", "WORK_HISTORY_REVIEWED" -> workHistory(e);
             default -> Optional.empty();
         };
@@ -205,6 +207,59 @@ class EventResolver {
         String link = webBaseUrl + "/activar?token=" + java.net.URLEncoder.encode(token.toString(), java.nio.charset.StandardCharsets.UTF_8);
         return Optional.of(new Resolved(List.of(recipient(UUID.fromString(e.aggregateId()))),
                 Map.of("business", name, "link", link), "/activar", null));
+    }
+
+    /** Aviso del negocio a un cliente con cita o turno en una sede que cerró. */
+    private Optional<Resolved> branchClosure(Event e) {
+        Object customer = e.payload().get("customerId");
+        if (customer == null) {
+            return Optional.empty();
+        }
+        return branchInfo(UUID.fromString(e.aggregateId())).map(b -> {
+            Map<String, String> vars = new HashMap<>();
+            vars.put("branch", b.place());
+            boolean temporary = "TEMPORARILY_CLOSED".equals(b.status());
+            vars.put("state", temporary ? "cerrada temporalmente" : "cerrada");
+            vars.put("reopen", temporary && b.reopensOn() != null ? ", reabre el " + DAY.format(b.reopensOn()) : "");
+            Object msg = e.payload().get("message");
+            String text = msg == null ? "" : msg.toString().trim();
+            vars.put("message", text.isEmpty() ? "" : "Mensaje del negocio: \"" + text + "\".");
+            vars.put("link", webBaseUrl + "/cliente");
+            return new Resolved(List.of(recipient(UUID.fromString(customer.toString()))), vars, "/cliente", b.businessId());
+        });
+    }
+
+    /** Llegó la fecha de reapertura programada: se recuerda al dueño y a los administradores (la sede sigue cerrada). */
+    private Optional<Resolved> branchReopenDue(Event e) {
+        UUID branchId = UUID.fromString(e.aggregateId());
+        return branchInfo(branchId).filter(b -> "TEMPORARILY_CLOSED".equals(b.status())).flatMap(b -> {
+            List<Recipient> to = jdbc.sql("""
+                    select distinct a.user_id from user_role_assignment a
+                    join user_account u on u.id = a.user_id and u.status = 'ACTIVE'
+                    where a.revoked_at is null and ((a.role_code in ('BUSINESS_OWNER', 'BUSINESS_ADMIN') and a.scope_id = :biz)
+                          or (a.role_code = 'BRANCH_ADMIN' and a.scope_id = :branch))
+                    """).param("biz", b.businessId()).param("branch", branchId).query(UUID.class).list()
+                    .stream().map(this::recipient).toList();
+            if (to.isEmpty()) {
+                return Optional.empty();
+            }
+            Map<String, String> vars = new HashMap<>();
+            vars.put("branch", b.place());
+            vars.put("reopenDate", b.reopensOn() == null ? "" : DAY.format(b.reopensOn()));
+            vars.put("link", webBaseUrl + "/negocio");
+            return Optional.of(new Resolved(to, vars, "/negocio", b.businessId()));
+        });
+    }
+
+    private record BranchInfo(String place, String status, java.time.LocalDate reopensOn, UUID businessId) {
+    }
+
+    private Optional<BranchInfo> branchInfo(UUID branchId) {
+        return jdbc.sql("""
+                select bz.name || ' · ' || s.name, s.status, s.reopens_on, s.business_id
+                from branch s join business bz on bz.id = s.business_id where s.id = :id
+                """).param("id", branchId).query((rs, i) -> new BranchInfo(rs.getString(1), rs.getString(2),
+                rs.getObject(3, java.time.LocalDate.class), rs.getObject(4, UUID.class))).optional();
     }
 
     private Optional<Resolved> registrationAttempt(Event e) {

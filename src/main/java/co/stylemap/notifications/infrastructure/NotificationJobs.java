@@ -30,11 +30,14 @@ public class NotificationJobs {
     private final PaymentService payments;
     private final Duration pendingPaymentTtl;
     private final Duration overlapLead;
+    private final co.stylemap.organizations.application.BranchClosureService branches;
 
     public NotificationJobs(NotificationWorker worker, NotificationService notifications, BillingService billing,
             @Value("${stylemap.notifications.reminder-lead:PT24H}") Duration reminderLead, PaymentService payments,
             @Value("${stylemap.payments.pending-ttl:PT30M}") Duration pendingPaymentTtl,
-            @Value("${stylemap.notifications.overlap-lead:PT30M}") Duration overlapLead) {
+            @Value("${stylemap.notifications.overlap-lead:PT30M}") Duration overlapLead,
+            co.stylemap.organizations.application.BranchClosureService branches) {
+        this.branches = branches;
         this.overlapLead = overlapLead;
         this.payments = payments;
         this.pendingPaymentTtl = pendingPaymentTtl;
@@ -65,6 +68,19 @@ public class NotificationJobs {
         int n = notifications.scheduleOverlapReminders(overlapLead);
         if (n > 0) {
             log.info("Avisos de citas cruzadas: {}", n);
+        }
+    }
+
+    /** Sedes cerradas cuya fecha de reapertura llegó: se le recuerda al negocio (no se reabren solas). */
+    @Scheduled(fixedDelayString = "PT1H", initialDelayString = "PT90S")
+    public void reopenReminders() {
+        try {
+            int n = branches.remindDueReopenings();
+            if (n > 0) {
+                log.info("Recordatorios de reapertura de sedes: {}", n);
+            }
+        } catch (RuntimeException e) {
+            log.warn("No se pudieron programar los recordatorios de reapertura: {}", e.getMessage());
         }
     }
 
