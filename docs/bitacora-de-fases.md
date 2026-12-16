@@ -922,3 +922,25 @@ pagos PSE con Wompi sandbox; push con Expo Push Service. Guía: `StyleMapBackend
   pendientes de más de 1 minuto y aplica la respuesta final; el webhook deja una línea en el log por evento.
 - Prueba de punta a punta en el ambiente publicado con una cuenta y un negocio de prueba: aprobado, rechazado y
   webhook con firma válida.
+
+**QR y enlace corto por sede (2026-12-16)**
+- Cada sede tiene un enlace corto único `https://stylemap.inserticsas.com/s/<enlace>` (migración V23: columna `slug`
+  con índice único; se llena para las sedes existentes y se genera al crear la sede a partir del nombre del negocio y
+  de la sede, sin tildes y con sufijo `-2`, `-3`… si ya existe). El negocio lo puede cambiar (`PATCH /branches/{id}`
+  con `slug`): se valida formato, palabras reservadas y que no lo use otra sede (`BRANCH_SLUG_INVALID`,
+  `BRANCH_SLUG_RESERVED`, `BRANCH_SLUG_TAKEN`).
+- Público y sin cuenta: `GET /api/v1/public/branch-links/{enlace}` (enlace → sede activa) y
+  `GET /api/v1/public/app-links` (enlace de descarga de la app Android, de la variable `PUBLIC_ANDROID_APP_URL`; vacía
+  por defecto).
+- Web: ruta `/s/:enlace` que muestra la ficha de la sede sin cambiar la dirección; con `?accion=turno` va directo a la
+  fila de hoy. En Mis negocios › Perfil › Sedes, botón «Mi QR» por sede: edición del enlace, copiar enlace, QR de
+  reservas y QR de fila (generados en el navegador con la librería `qrcode`, sin servicios externos), descarga en PNG y
+  afiche para imprimir en carta o media carta con logo, nombre de la sede, QR, enlace y el texto «Reserva o toma tu
+  turno aquí» / «Escanea para tomar tu turno». La ficha de la sede muestra «Descarga la app» solo en Android y solo si
+  `PUBLIC_ANDROID_APP_URL` tiene valor.
+- App: «Mis enlaces y QR» en Mi cuenta para cuentas de negocio (QR de reservas y de fila de cada sede y botón
+  Compartir) y «Mi enlace y QR» del perfil público en el inicio del profesional. El enlace `stylemap://s/<enlace>`
+  abre la sede (y la fila con `?accion=turno`). Los enlaces `https://` del QR abren la web; abrirlos directo en la
+  app (App Links de Android) queda para cuando exista la app publicada.
+- Pruebas: backend con `BranchShortLinksIntegrationTests` (generación, colisión, resolución pública, edición validada
+  y acceso cruzado); web con `branch-qr.spec.ts`; app con `tsc`, `expo-doctor` y `expo export --platform android`.

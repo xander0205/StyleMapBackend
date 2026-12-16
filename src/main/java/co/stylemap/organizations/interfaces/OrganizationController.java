@@ -44,9 +44,12 @@ import java.util.UUID;
 public class OrganizationController {
 
     private final OrganizationService service;
+    private final String androidAppUrl;
 
-    public OrganizationController(OrganizationService service) {
+    public OrganizationController(OrganizationService service,
+            @org.springframework.beans.factory.annotation.Value("${stylemap.public-android-app-url:}") String androidAppUrl) {
         this.service = service;
+        this.androidAppUrl = androidAppUrl;
     }
 
     public record NameRequest(@NotBlank @Size(max = 150) String name) {
@@ -62,7 +65,7 @@ public class OrganizationController {
     }
 
     public record UpdateBranchRequest(@Size(max = 150) String name, Boolean appointmentsEnabled, Boolean queueEnabled,
-            Boolean onlineBookingEnabled) {
+            Boolean onlineBookingEnabled, @Size(max = 60) String slug) {
     }
 
     public record StaffRequest(@NotBlank @Email String email, @NotNull Role role) {
@@ -140,6 +143,25 @@ public class OrganizationController {
         return service.listBranches(CurrentUser.id(), id);
     }
 
+    public record BranchLink(UUID branchId, String slug) {
+    }
+
+    @GetMapping("/public/branch-links/{slug}")
+    @Operation(summary = "Resuelve el enlace corto de una sede (/s/<slug>, el de los QR)", operationId = "resolveBranchLink")
+    public BranchLink branchLink(@PathVariable String slug) {
+        return new BranchLink(service.branchBySlug(slug), slug.trim().toLowerCase(java.util.Locale.ROOT));
+    }
+
+    public record AppLinks(String androidAppUrl) {
+    }
+
+    /** Enlace de descarga de la app Android (vacio si aun no se publica): la web lo ofrece en la ficha de la sede. */
+    @GetMapping("/public/app-links")
+    @Operation(summary = "Enlaces de descarga de las apps", operationId = "appLinks")
+    public AppLinks appLinks() {
+        return new AppLinks(androidAppUrl == null || androidAppUrl.isBlank() ? null : androidAppUrl.trim());
+    }
+
     @GetMapping("/branches/{id}")
     @Operation(operationId = "getBranch")
     public ResponseEntity<BranchView> getBranch(@PathVariable UUID id) {
@@ -162,7 +184,7 @@ public class OrganizationController {
             throw new ApiException(HttpStatus.PRECONDITION_FAILED, "VERSION_CONFLICT", "Version no valida.");
         }
         BranchView b = service.updateBranch(CurrentUser.id(), id, version, new BranchChanges(req.name(),
-                req.appointmentsEnabled(), req.queueEnabled(), req.onlineBookingEnabled()));
+                req.appointmentsEnabled(), req.queueEnabled(), req.onlineBookingEnabled(), req.slug()));
         return ResponseEntity.ok().eTag(Long.toString(b.version())).body(b);
     }
 

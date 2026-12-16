@@ -45,7 +45,7 @@ public class OrganizationService {
     }
 
     public record BranchChanges(String name, Boolean appointmentsEnabled, Boolean queueEnabled,
-            Boolean onlineBookingEnabled) {
+            Boolean onlineBookingEnabled, String slug) {
     }
 
     private final JdbcClient jdbc;
@@ -184,9 +184,10 @@ public class OrganizationService {
         UUID contextId = UUID.randomUUID();
         jdbc.sql("""
                 insert into branch (id, tenant_id, business_id, name, address_line, city, city_id, timezone, appointments_enabled,
-                                    queue_enabled)
-                values (:id, :tenant, :business, :name, :address, :city, :cityId, :tz, :appt, :queue)
+                                    queue_enabled, slug)
+                values (:id, :tenant, :business, :name, :address, :city, :cityId, :tz, :appt, :queue, :slug)
                 """)
+                .param("slug", BranchSlugs.unique(jdbc, biz.view().name(), req.name().trim()))
                 .param("id", branchId).param("tenant", biz.tenantId()).param("business", businessId)
                 .param("name", req.name().trim()).param("address", req.addressLine().trim()).param("city", city[0])
                 .param("cityId", city[1])
@@ -235,11 +236,14 @@ public class OrganizationService {
             throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "BRANCH_MODE_REQUIRED",
                     "La sede debe habilitar cita con hora, fila inteligente o ambas.");
         }
+        String slug = c.slug() == null || c.slug().isBlank() || c.slug().trim().equalsIgnoreCase(cur.slug())
+                ? cur.slug() : BranchSlugs.validate(jdbc, c.slug(), branchId);
         int updated = jdbc.sql("""
                 update branch set name = :name, appointments_enabled = :appt, queue_enabled = :queue,
-                       online_booking_enabled = :online, version = version + 1
+                       online_booking_enabled = :online, slug = :slug, version = version + 1
                 where id = :id and version = :version
                 """)
+                .param("slug", slug)
                 .param("name", c.name() != null && !c.name().isBlank() ? c.name().trim() : cur.name())
                 .param("appt", appt).param("queue", queue)
                 .param("online", c.onlineBookingEnabled() != null ? c.onlineBookingEnabled() : cur.onlineBookingEnabled())
@@ -251,8 +255,21 @@ public class OrganizationService {
         BranchView after = branch(branchId).view();
         audit.record(new Entry(actor, "BRANCH_UPDATED", "branch", branchId, row.tenantId(), after.operatingContextId(),
                 Outcome.SUCCESS, null, Map.of("appointmentsEnabled", appt, "queueEnabled", queue,
-                "onlineBookingEnabled", after.onlineBookingEnabled())));
+                "onlineBookingEnabled", after.onlineBookingEnabled(), "slug", after.slug())));
         return after;
+    }
+
+    /** Enlace corto publico: devuelve la sede activa (de un negocio activo) que usa ese slug. */
+    @Transactional(readOnly = true)
+    public UUID branchBySlug(String slug) {
+        String s = slug == null ? "" : slug.trim().toLowerCase(java.util.Locale.ROOT);
+        if (s.isEmpty() || s.length() > BranchSlugs.MAX) {
+            throw NotFound.resource();
+        }
+        return jdbc.sql("""
+                select s.id from branch s join business b on b.id = s.business_id
+                where s.slug = :slug and s.status = 'ACTIVE' and b.status = 'ACTIVE'
+                """).param("slug", s).query(UUID.class).optional().orElseThrow(NotFound::resource);
     }
 
     /**
@@ -377,7 +394,7 @@ public class OrganizationService {
     private static final String BRANCH_SELECT = """
             select s.id, s.tenant_id, s.business_id, s.name, s.address_line, s.city, s.country_code, s.timezone,
                    s.appointments_enabled, s.queue_enabled, s.online_booking_enabled, s.status, c.id, s.version,
-                   s.city_id, ci.department
+                   s.city_id, ci.department, s.slug
             from branch s join operating_context c on c.branch_id = s.id and c.type = 'BUSINESS_BRANCH'
             left join city ci on ci.id = s.city_id
             """;
@@ -387,6 +404,6 @@ public class OrganizationService {
         UUID businessId = rs.getObject(3, UUID.class);
         return new BranchRow(id, rs.getObject(2, UUID.class), businessId, new BranchView(id, businessId, rs.getString(4),
                 rs.getString(5), rs.getString(6), rs.getString(15), rs.getString(16), rs.getString(7), rs.getString(8), rs.getBoolean(9), rs.getBoolean(10),
-                rs.getBoolean(11), rs.getString(12), rs.getObject(13, UUID.class), rs.getLong(14)));
+                rs.getBoolean(11), rs.getString(12), rs.getObject(13, UUID.class), rs.getLong(14), rs.getString(17)));
     }
 }

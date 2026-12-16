@@ -150,6 +150,11 @@ notificaciones salen por un outbox transaccional con un worker idempotente. Más
 - **Operación:** `setup-vm.sh`, `deploy.sh` (pull, build, arranque y prueba de humo) y respaldo nocturno con
   retención de 14 días y copia opcional fuera del servidor (rclone).
 - **Correo:** Brevo SMTP con `no-reply@inserticsas.com` (dominio autenticado con SPF fusionado, DKIM y DMARC).
+- **QR y enlace corto por sede:** cada sede tiene `https://<dominio>/s/<enlace>` (V23), editable por el negocio. En
+  la web, «Mi QR» (Mis negocios › Perfil › Sedes) genera el QR de reservas y el de fila (`?accion=turno`), los descarga
+  en PNG e imprime un afiche carta o media carta. La app los muestra y comparte (Mi cuenta para negocios, inicio del
+  profesional para su perfil público) y abre `stylemap://s/<enlace>`. Banner «Descarga la app» solo en Android y solo
+  si `PUBLIC_ANDROID_APP_URL` tiene valor.
 
 ## 4. Cómo correrlo y probarlo
 - Levantar: `C:\StyleMap\up.ps1`. Web en http://localhost:4280 y correos en http://localhost:8025.

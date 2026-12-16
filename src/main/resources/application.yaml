@@ -114,6 +114,8 @@ stylemap:
     enabled: ${JOBS_ENABLED:true}
   # Fase 11 (preproductivo). URL publica de la web: a donde vuelve el pagador desde el banco.
   public-web-url: ${PUBLIC_WEB_URL:http://localhost:4280}
+  # Enlace de descarga de la app Android (APK interna o Play Store). Vacio: la web no ofrece descargarla.
+  public-android-app-url: ${PUBLIC_ANDROID_APP_URL:}
   # Habeas Data (Ley 1581 de 2012): version vigente de la politica y canal de contacto del responsable.
   legal:
     policy-version: ${PRIVACY_POLICY_VERSION:2026-12-14}
