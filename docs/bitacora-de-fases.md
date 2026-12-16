@@ -970,3 +970,24 @@ pagos PSE con Wompi sandbox; push con Expo Push Service. Guía: `StyleMapBackend
 - Pruebas: backend con `BookingIntegrationTests.BranchClosure` (reservas y franjas bloqueadas, citas intactas, aviso
   sin duplicados, reapertura, cierre definitivo solo reabierto por Plataforma, recordatorio sin reapertura automática,
   edición validada y acceso cruzado); web con `branch-editor.spec.ts`.
+
+## Nueva página principal, preguntas frecuentes y punto de estado (2026-12-16)
+Pedido de Alexander: mejorar la presentación de la página principal (referencias: WeiBook y vookly.app, sin copiar su
+marca ni sus textos), una sección para recibir consultas y asesorar a negocios, profesionales y clientes, y un punto
+discreto que le diga si el sistema está en línea. Aprobó la propuesta visual antes de pasarla al código.
+
+- **Web (IMPLEMENTADO)**: `features/home/home.ts` reescrita: portada con ejemplo ilustrativo de agenda, fila y código
+  de llegada; buscador que lleva a `/explorar?q=` (Explorar ahora lee `q` y busca de una vez); tarjetas para clientes,
+  profesionales y negocios; pasos del cliente; funciones; bloque de planes desde $0; y `#ayuda` con preguntas
+  frecuentes por pestañas y asesoría por WhatsApp (`wa.me`) y por el correo que publica `GET /public/legal`.
+  Los textos y el número están en `shared/support.ts` (`SUPPORT_WHATSAPP = 573156041224`, el de Insertic mientras
+  tanto). El recuadro técnico "Estado del sistema" salió de la portada.
+- **Pie de página (IMPLEMENTADO)**: en todas las páginas, banda azul noche con columnas (Producto, Para ti, Legal) y
+  un punto de 8 px: verde si `/api/v1/system/info` responde, rojo si falla, gris mientras consulta. Se revisa en
+  cada cambio de página, sin temporizadores. El router baja a los `#anclas` (`anchorScrolling`).
+- **App (IMPLEMENTADO)**: pantalla `/ayuda` (`HelpScreen`) con WhatsApp, correo y las mismas preguntas por pestaña
+  (`src/support.ts`, copia de los textos de la web). Se abre desde Mi cuenta, con o sin sesión.
+- **Pruebas**: web 58/58 y build OK (`home.spec.ts` reescrito: WhatsApp y correo, pestañas, buscador; `app.spec.ts`:
+  punto verde y rojo). Aviso de presupuesto de estilos de la portada (6,6 kB sobre 4 kB de aviso; el error es 8 kB).
+  App: `tsc` y expo-doctor 20/20. Revisada en el navegador a 1366 px y 375 px sin desbordes.
+- PENDIENTE: número de WhatsApp propio de StyleMap y horario de atención.
